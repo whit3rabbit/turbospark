@@ -206,6 +206,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     out_path::check(&output)?;
     let model_path = catalog::resolve_image_arg(&model_arg);
     let manifest = ImageManifest::load(&model_path)?;
+    if !manifest.family().has_native_runtime() {
+        return Err(format!(
+            "{model_arg} ({}) runs only in the TurboSpark app and its image API, not in this command",
+            manifest.family()
+        ));
+    }
     let model_revision = manifest
         .source
         .get("model_revision")

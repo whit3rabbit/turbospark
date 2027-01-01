@@ -81,6 +81,7 @@ pub(super) fn make_manifest(
             "runtime_gate": match family {
                 ImageFamily::Krea2Turbo => "pending-native-krea2-runtime",
                 ImageFamily::QwenImage21Turbo => "pending-native-qwen-turbo-runtime",
+                ImageFamily::AnimaTurbo => "pending-native-anima-runtime",
                 _ => "ig1-captured-inputs-and-real-vae",
             },
         }),
@@ -88,6 +89,7 @@ pub(super) fn make_manifest(
             "reference_contract": match family {
                 ImageFamily::Krea2Turbo => "pending-krea2-device-measurements",
                 ImageFamily::QwenImage21Turbo => "pending-qwen-turbo-device-measurements",
+                ImageFamily::AnimaTurbo => "docs/ANIMA.md",
                 _ => "docs/verification/z-image-ig0-resource-contract.json",
             },
             "ownership": "one-heavyweight-stage-at-a-time",
@@ -147,6 +149,9 @@ fn tokenizer_metadata(
             ("chat_template.jinja", 1024, "left_pad")
         }
         ImageFamily::Krea2Turbo => ("chat_template.jinja", 1024, "left_pad"),
+        // The prompt is encoded as plain text and the adapter output is
+        // zero-padded on the right.
+        ImageFamily::AnimaTurbo => ("none", 512, "right_pad"),
     };
     Ok(BTreeMap::from([
         ("component_name".to_string(), serde_json::json!("tokenizer")),
@@ -186,6 +191,7 @@ fn scheduler_metadata(
         // source tree, so only the count and guidance policy are recorded.
         ImageFamily::QwenImage21Turbo => (1.0, 8, "true-cfg-default-off"),
         ImageFamily::Krea2Turbo => (1.0, 8, "mflux-krea-guidance-1"),
+        ImageFamily::AnimaTurbo => (3.0, 8, "distilled-guidance-1"),
     };
     Ok(BTreeMap::from([
         ("component_name".to_string(), serde_json::json!("scheduler")),
@@ -225,6 +231,7 @@ fn text_encoder_metadata(
             "hidden_states[-1]-pre-final-norm"
         }
         ImageFamily::Krea2Turbo => "qwen3-vl-mflux-text-fusion",
+        ImageFamily::AnimaTurbo => "hidden_states[-1]-post-final-norm",
     };
     BTreeMap::from([
         (
@@ -356,7 +363,7 @@ fn vae_metadata(
             "rms-norm-and-per-channel-latent-stats",
             serde_json::json!({"latents_mean": "vae-config", "latents_std": "vae-config"}),
         ),
-        ImageFamily::Krea2Turbo => (
+        ImageFamily::Krea2Turbo | ImageFamily::AnimaTurbo => (
             "[16,height,width]",
             "rms-norm-and-per-channel-latent-stats",
             serde_json::json!({"latents_mean": "vae-config", "latents_std": "vae-config"}),

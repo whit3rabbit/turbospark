@@ -16,8 +16,11 @@ extension AppModel {
             Task { await old?.unload() }
             // Family routing mirrors the engine's id-prefix rule through the
             // catalog helper, so every image entry point shares one dispatch.
-            if ImageModelFamily.family(for: model.modelID).hasPrefix("qwen-image-2.1") {
+            let family = ImageModelFamily.family(for: model.modelID)
+            if family.hasPrefix("qwen-image-2.1") {
                 imageSession = try QwenImageGenerationSession(model: model)
+            } else if family == "anima-turbo" {
+                imageSession = try AnimaImageGenerationSession(model: model)
             } else {
                 imageSession = MLXImageGenerationSession(model: model)
             }

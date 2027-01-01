@@ -13,7 +13,7 @@ The application features dedicated workspaces accessible from the icon rail:
 
 * **Chat**: Multi-session conversational LLM interface with system instructions, parameter controls, tool calls, and conversation recall.
 * **Humanize**: Purpose-built text rewriting workspace powered by `humanizer-12b` with custom style rules and number slip audits.
-* **Images**: Prompt-to-image generation powered by Swift MLX (Z-Image Turbo and Qwen-Image 2.1 Turbo).
+* **Images**: Prompt-to-image generation powered by Swift MLX (Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo).
 * **Audio**: Recording and transcription in three modes with speaker naming and meeting notes, Voiceover, Voice Cloning, Voice Design, speech synthesis with Drama 3, OmniVoice, MegaTTS3 and Kokoro, and music generation with ACE-Step 1.5 Turbo or MiniMax Music 3.
 * **API & Decision Models**: Server configuration with an Embeddings tab, and the TypeSafe decision engine backed by the bundled OpenKind daemon.
 * **Model Hub**: Catalog exploration, hardware-fit recommendations, download progress, and disk management.

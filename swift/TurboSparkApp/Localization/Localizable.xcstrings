@@ -59040,6 +59040,137 @@
         }
       }
     },
+    "Anima works best with tags. Start with: %@. Without “safe” it can create adult images.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل Anima بشكل أفضل مع الوسوم. ابدأ بـ: %@. بدون “safe” قد ينشئ صورًا للبالغين."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima funktioniert am besten mit Tags. Beginne mit: %@. Ohne „safe“ können Bilder nur für Erwachsene entstehen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima works best with tags. Start with: %@. Without “safe” it can create adult images."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima funciona mejor con etiquetas. Empieza con: %@. Sin “safe” puede crear imágenes para adultos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima fonctionne mieux avec des tags. Commencez par : %@. Sans « safe », il peut créer des images pour adultes."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima עובד הכי טוב עם תגיות. כדאי להתחיל עם: %@. בלי “safe” הוא עלול ליצור תמונות למבוגרים."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima टैग के साथ सबसे अच्छा काम करता है। इससे शुरू करें: %@. “safe” के बिना यह वयस्क छवियाँ बना सकता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima bekerja paling baik dengan tag. Mulai dengan: %@. Tanpa “safe”, gambar dewasa dapat dihasilkan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima funziona meglio con i tag. Inizia con: %@. Senza “safe” può creare immagini per adulti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Animaはタグでの指定に最適です。先頭に次を入力してください：%@。「safe」がないと成人向け画像が生成されることがあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima는 태그를 사용할 때 가장 잘 작동합니다. 다음으로 시작하세요: %@. “safe”가 없으면 성인용 이미지가 생성될 수 있습니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima werkt het best met tags. Begin met: %@. Zonder “safe” kunnen er afbeeldingen voor volwassenen ontstaan."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima działa najlepiej z tagami. Zacznij od: %@. Bez „safe” może tworzyć obrazy dla dorosłych."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Anima funciona melhor com tags. Comece com: %@. Sem “safe”, ele pode criar imagens adultas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima лучше всего работает с тегами. Начните с: %@. Без «safe» могут получиться изображения для взрослых."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima fungerar bäst med taggar. Börja med: %@. Utan ”safe” kan den skapa bilder för vuxna."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima en iyi etiketlerle çalışır. Şununla başlayın: %@. “safe” olmadan yetişkinlere yönelik görseller oluşturabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima найкраще працює з тегами. Почніть із: %@. Без «safe» можуть з’явитися зображення для дорослих."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima hoạt động tốt nhất với thẻ. Hãy bắt đầu bằng: %@. Nếu không có “safe”, mô hình có thể tạo hình ảnh người lớn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima 最适合使用标签。请以此开头：%@。不加“safe”可能会生成成人图像。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anima 最適合使用標籤。請以此開頭：%@。不加“safe”可能會產生成人影像。"
+          }
+        }
+      }
+    },
     "Animates while task is executing": {
       "extractionState": "manual",
       "localizations": {
@@ -98053,6 +98184,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "請選擇要局部重繪的歌曲。"
+          }
+        }
+      }
+    },
+    "CircleStone Labs Non-Commercial License: no commercial use of the model. You may use the images you make commercially. Built on NVIDIA Cosmos.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ترخيص CircleStone Labs غير التجاري: لا يُسمح باستخدام النموذج تجاريًا. يمكنك استخدام الصور التي تنشئها تجاريًا. Built on NVIDIA Cosmos."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: keine kommerzielle Nutzung des Modells. Die erstellten Bilder dürfen kommerziell genutzt werden. Built on NVIDIA Cosmos."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: no commercial use of the model. You may use the images you make commercially. Built on NVIDIA Cosmos."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: sin uso comercial del modelo. Puedes usar comercialmente las imágenes que crees. Built on NVIDIA Cosmos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License : aucun usage commercial du modèle. Vous pouvez utiliser commercialement les images créées. Built on NVIDIA Cosmos."
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: אין להשתמש במודל לצורך מסחרי. מותר להשתמש באופן מסחרי בתמונות שיצרת. Built on NVIDIA Cosmos."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: मॉडल का व्यावसायिक उपयोग नहीं किया जा सकता। आप अपनी बनाई छवियों का व्यावसायिक उपयोग कर सकते हैं। Built on NVIDIA Cosmos."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: model tidak boleh digunakan secara komersial. Gambar yang Anda buat boleh digunakan secara komersial. Built on NVIDIA Cosmos."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: nessun uso commerciale del modello. Puoi usare a fini commerciali le immagini che crei. Built on NVIDIA Cosmos."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License：モデルの商用利用はできません。作成した画像は商用利用できます。Built on NVIDIA Cosmos."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: 모델을 상업적으로 사용할 수 없습니다. 만든 이미지는 상업적으로 사용할 수 있습니다. Built on NVIDIA Cosmos."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: geen commercieel gebruik van het model. De afbeeldingen die je maakt, mag je commercieel gebruiken. Built on NVIDIA Cosmos."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: modelu nie wolno używać komercyjnie. Utworzonych obrazów można używać komercyjnie. Built on NVIDIA Cosmos."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: sem uso comercial do modelo. Você pode usar comercialmente as imagens que criar. Built on NVIDIA Cosmos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: коммерческое использование модели запрещено. Созданные изображения можно использовать в коммерческих целях. Built on NVIDIA Cosmos."
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: modellen får inte användas kommersiellt. Bilderna du skapar får användas kommersiellt. Built on NVIDIA Cosmos."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: model ticari amaçla kullanılamaz. Oluşturduğunuz görselleri ticari amaçla kullanabilirsiniz. Built on NVIDIA Cosmos."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: комерційне використання моделі заборонено. Створені зображення можна використовувати комерційно. Built on NVIDIA Cosmos."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License: không được dùng mô hình cho mục đích thương mại. Bạn có thể dùng hình ảnh mình tạo cho mục đích thương mại. Built on NVIDIA Cosmos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License：模型不得用于商业用途。您可以将生成的图像用于商业用途。Built on NVIDIA Cosmos."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CircleStone Labs Non-Commercial License：模型不得用於商業用途。您可以將產生的影像用於商業用途。Built on NVIDIA Cosmos."
           }
         }
       }
@@ -443298,6 +443560,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "記憶體：約 %@（快取）"
+          }
+        }
+      }
+    },
+    "Read the license": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قراءة الترخيص"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lizenz lesen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read the license"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leer la licencia"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lire la licence"
+          }
+        },
+        "he": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "קריאת הרישיון"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लाइसेंस पढ़ें"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baca lisensi"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leggi la licenza"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライセンスを読む"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "라이선스 읽기"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lees de licentie"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przeczytaj licencję"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ler a licença"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прочитать лицензию"
+          }
+        },
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läs licensen"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lisansı oku"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прочитати ліцензію"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đọc giấy phép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阅读许可协议"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閱讀授權條款"
           }
         }
       }

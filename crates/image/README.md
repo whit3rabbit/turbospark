@@ -17,7 +17,7 @@ turbospark-image = { path = "../image", version = "0.20.0" }
 
 This crate is NOT a text-model family and does not plug into `RealForwardRunner`. Image installs carry their own manifest schema, install receipts, and resource envelopes validated via `install.rs`.
 
-In the macOS app, these families execute through the app's Swift MLX sessions (the vendored `ZImage` and `QwenImage` packages), not through this crate; this crate backs the `turbospark-image` CLI binary and the FFI `ImageSession`.
+In the macOS app, these families execute through the app's Swift MLX sessions (the vendored `ZImage`, `QwenImage` and `Anima` packages), not through this crate; this crate backs the `turbospark-image` CLI binary and the FFI `ImageSession`.
 
 ## Platform Requirements
 

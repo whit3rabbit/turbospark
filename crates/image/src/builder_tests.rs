@@ -414,6 +414,16 @@ fn the_turbo_family_prefix_is_scoped_to_its_repository() {
         image_family_for_model_id("mlx-community/Qwen-Image-2.1-MLX-4bit"),
         ImageFamily::QwenImage21
     );
+    assert_eq!(
+        image_family_for_model_id("mflux-community/anima-turbo-mflux-q8"),
+        ImageFamily::AnimaTurbo
+    );
+    // Anima Base needs guidance and about 30 steps, so it must not inherit
+    // the distilled envelope.
+    assert_eq!(
+        image_family_for_model_id("mflux-community/anima-base-mflux-q8"),
+        ImageFamily::ZImage
+    );
 }
 
 fn write_common_source_tree(source: &Path) {

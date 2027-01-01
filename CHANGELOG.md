@@ -14,6 +14,11 @@ when this file gets updated relative to the version bump and the tag.
 ## [Unreleased]
 
 ### Added
+- Anima Turbo (`anima-turbo-mlx-8bit`), a 2B anime and illustration model, in
+  the macOS app and its image API. A 1024 x 1024 image took 17 to 21 seconds
+  with a 9.6 GiB peak on an M4 Max. The model is for non-commercial use, and
+  the images it makes may be used commercially. See `docs/ANIMA.md`. The
+  command line cannot run it yet.
 - The macOS app describes each music, voice cloning and voice design model and
   each ACE-Step variant: what sets it apart, its limits, and the month its
   makers released it. The text is on the Music, Voice Cloning and Voice Design
@@ -27,6 +32,13 @@ when this file gets updated relative to the version bump and the tag.
   been renamed, such as ACE-Step 1.5 (`ACE-Step` is now `ACE-Music`). It kept
   sending the old name, which the catalog refuses. It follows the new name only
   when the revision and file hashes are the same.
+- `turbospark-image generate` and `turbospark-model pull-image` name the image
+  models that run only in the app (Qwen-Image 2.1 Turbo, Krea 2 Turbo and Anima
+  Turbo). Generating failed on a missing tensor, and pulling downloaded
+  gigabytes that nothing could run.
+- The image model recommendation sheet shows license terms for restricted
+  models, as the model manager does. The quick download menu, which cannot show
+  them, no longer lists those models.
 
 ## [0.20.0] - 2026-12-30
 

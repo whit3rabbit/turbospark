@@ -110,6 +110,10 @@ final class WireFieldDecodeTests: XCTestCase {
         XCTAssertEqual(
             ImageModelFamily.family(for: "mlx-community/Qwen-Image-2.1-MLX-4bit"),
             "qwen-image-2.1")
+        XCTAssertEqual(
+            ImageModelFamily.family(for: "mflux-community/anima-turbo-mflux-q8"), "anima-turbo")
+        XCTAssertEqual(
+            ImageModelFamily.family(for: "mflux-community/anima-base-mflux-q8"), "z-image")
         XCTAssertEqual(ImageModelFamily.family(for: "Sawfwair/Something-Else"), "z-image")
     }
 }

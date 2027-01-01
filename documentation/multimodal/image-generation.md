@@ -1,11 +1,11 @@
 ---
-description: Local prompt-to-image diffusion generation using Z-Image Turbo and Qwen-Image 2.1 Turbo on Apple Silicon.
+description: Local prompt-to-image diffusion generation using Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo on Apple Silicon.
 icon: image
 ---
 
 # Image Generation
 
-TurboSpark generates high-fidelity images directly on your Mac with zero cloud dependencies. It supports two state-of-the-art diffusion models optimized for Apple Silicon unified memory: **Z-Image Turbo** and **Qwen-Image 2.1 Turbo**.
+TurboSpark generates high-fidelity images directly on your Mac with zero cloud dependencies. It supports three diffusion models optimized for Apple Silicon unified memory: **Z-Image Turbo**, **Qwen-Image 2.1 Turbo**, and **Anima Turbo** (anime and illustration).
 
 ## Supported Image Models
 
@@ -13,6 +13,7 @@ TurboSpark generates high-fidelity images directly on your Mac with zero cloud d
 | --- | --- | --- | ---: | --- | ---: | --- |
 | **Z-Image Turbo** | `z-image-turbo-mlx-8bit` | 8-bit | 9 | ~1 to 1.5 minutes | 12.8 GiB | Apache-2.0 |
 | **Qwen-Image 2.1 Turbo** | `qwen-image-2.1-turbo-mlx-mixed-4bit` | Mixed 4-bit / 8-bit | 8 | ~1.5 minutes | 11.2 GiB | Qwen Research (Non-commercial) |
+| **Anima Turbo** | `anima-turbo-mlx-8bit` | 8-bit | 8 | ~17 to 21 seconds | 9.6 GiB | CircleStone Labs (Non-commercial model, images may be used commercially) |
 
 *Smaller Macs*: Z-Image Turbo also provides 4-bit, 2-bit, and `q4` exports to run on Macs with 16 GB or 18 GB of memory. Qwen-Image 2.1 Turbo generates a 512 x 512 image in approximately 20 to 26 seconds on an M4 Max.
 
@@ -21,7 +22,7 @@ TurboSpark generates high-fidelity images directly on your Mac with zero cloud d
 ## Generating Images in the Desktop App
 
 1. Click **Images** in the app sidebar.
-2. Select **Z-Image Turbo** or **Qwen-Image 2.1 Turbo** from the Model menu.
+2. Select **Z-Image Turbo**, **Qwen-Image 2.1 Turbo**, or **Anima Turbo** from the Model menu.
 3. Enter your prompt in the prompt box (e.g. "A secluded wooden cabin by a misty mountain lake at twilight, 8k resolution").
 4. Configure options:
    * **Size**: 512x512, 768x768, or 1024x1024 (multiples of 16).

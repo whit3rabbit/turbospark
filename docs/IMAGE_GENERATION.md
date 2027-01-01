@@ -25,6 +25,10 @@ module residency. Its evidence page, including the measured memory per stage
 and the limits of those measurements, is
 [QWEN_IMAGE_21_TURBO.md](QWEN_IMAGE_21_TURBO.md).
 
+A fourth family, Anima Turbo (a 2B anime and illustration model, 8 steps),
+runs through its own vendored package, `swift/TurboSparkApp/Vendor/Anima`.
+See [ANIMA.md](ANIMA.md).
+
 Current size-selection status: the CLI and Swift app accept image sides from
 512 through 1024 pixels, in multiples of 16, with a maximum total area of
 1024-by-1024. The Swift menu offers square, 4:3, and 16:9 presets; the CLI

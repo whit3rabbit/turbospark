@@ -43,6 +43,12 @@ pub const KREA_2_TURBO_STEPS: u32 = 8;
 pub const KREA_2_TURBO_GUIDANCE: f32 = 1.0;
 pub const KREA_2_TURBO_PROMPT_MAX_TOKENS: u32 = 1024;
 
+/// Anima Turbo: a Cosmos-Predict2 2B transformer distilled for 8 to 12 steps
+/// with guidance off. The context is padded to 512 tokens.
+pub const ANIMA_TURBO_STEPS: u32 = 8;
+pub const ANIMA_TURBO_GUIDANCE: f32 = 1.0;
+pub const ANIMA_TURBO_PROMPT_MAX_TOKENS: u32 = 512;
+
 /// Install families with distinct supported envelopes. Each row keeps its
 /// own step count, guidance policy, prompt bound, and latent geometry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +57,7 @@ pub enum ImageFamily {
     QwenImage21,
     QwenImage21Turbo,
     Krea2Turbo,
+    AnimaTurbo,
 }
 
 /// The family a catalog model id belongs to. Unknown ids stay on the Z-Image
@@ -65,12 +72,26 @@ pub fn image_family_for_model_id(model_id: &str) -> ImageFamily {
         // Scoped to the Turbo repository, not the publisher: another repo
         // under the same owner must not inherit this envelope.
         ImageFamily::QwenImage21Turbo
+    } else if model_id.starts_with("mflux-community/anima-turbo-mflux-") {
+        // Turbo only: Base and Aesthetic need guidance and more steps.
+        ImageFamily::AnimaTurbo
     } else {
         ImageFamily::ZImage
     }
 }
 
 impl ImageFamily {
+    /// Whether the Rust runtime can run this family. The others need the
+    /// macOS app's MLX runtimes and the source weights the app keeps.
+    pub fn has_native_runtime(self) -> bool {
+        match self {
+            ImageFamily::ZImage | ImageFamily::QwenImage21 => true,
+            ImageFamily::QwenImage21Turbo | ImageFamily::Krea2Turbo | ImageFamily::AnimaTurbo => {
+                false
+            }
+        }
+    }
+
     /// The supported envelope admitted by [`ImageManifest::validate`].
     pub fn supported(self) -> ImageSupported {
         match self {
@@ -114,6 +135,16 @@ impl ImageFamily {
                 prompt_max_tokens: KREA_2_TURBO_PROMPT_MAX_TOKENS,
                 latent_shape: vec![1, 16, 128, 128],
             },
+            ImageFamily::AnimaTurbo => ImageSupported {
+                width: IMAGE_WIDTH,
+                height: IMAGE_HEIGHT,
+                batch: IMAGE_BATCH,
+                scheduler_steps: ANIMA_TURBO_STEPS,
+                transformer_forwards: ANIMA_TURBO_STEPS,
+                guidance_scale: ANIMA_TURBO_GUIDANCE,
+                prompt_max_tokens: ANIMA_TURBO_PROMPT_MAX_TOKENS,
+                latent_shape: vec![1, 16, 128, 128],
+            },
         }
     }
 
@@ -123,6 +154,7 @@ impl ImageFamily {
             ImageFamily::ZImage => "Apache-2.0",
             ImageFamily::QwenImage21 | ImageFamily::QwenImage21Turbo => "qwen-research",
             ImageFamily::Krea2Turbo => "Krea 2 Community License Agreement",
+            ImageFamily::AnimaTurbo => "CircleStone Labs Non-Commercial License",
         }
     }
 }
@@ -134,6 +166,7 @@ impl std::fmt::Display for ImageFamily {
             ImageFamily::QwenImage21 => "qwen-image-2.1",
             ImageFamily::QwenImage21Turbo => "qwen-image-2.1-turbo",
             ImageFamily::Krea2Turbo => "krea-2-turbo",
+            ImageFamily::AnimaTurbo => "anima-turbo",
         })
     }
 }
@@ -234,7 +267,7 @@ impl ImageManifest {
 
     /// The family whose envelope this manifest declares through its source
     /// model id. Manifests without a model id stay on the Z-Image envelope.
-    fn family(&self) -> ImageFamily {
+    pub fn family(&self) -> ImageFamily {
         self.source
             .get("model_id")
             .and_then(serde_json::Value::as_str)

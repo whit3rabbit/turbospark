@@ -130,6 +130,8 @@ final class ImageWorkspaceTests: XCTestCase {
         XCTAssertEqual(
             ImageModelPresentation.family("Sawfwair/Qwen-Image-2.1-Turbo-MLX-Mixed-4bit"),
             "Qwen-Image 2.1 Turbo")
+        XCTAssertEqual(
+            ImageModelPresentation.family("mflux-community/anima-turbo-mflux-q8"), "Anima Turbo")
     }
 
     // MARK: - Additional model folders

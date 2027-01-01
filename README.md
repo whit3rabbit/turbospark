@@ -68,7 +68,7 @@ Beyond chat, everything below runs on your Mac with no cloud service:
 - **[Humanize](#humanize).** Rewrite a draft with a local 12B model, then check the result against your own rules and an automatic audit.
 - **[Audio](#audio) and [Music](#music-generation).** Speech to text, text to speech, voice activity detection, zero-shot voice cloning, and fast 8-step music generation, with native Metal and FluidAudio Core ML / Apple Neural Engine acceleration.
 - **[Decision models](#decision-models).** Typed yes/no, choice, and score answers from small local models through the bundled OpenKind daemon.
-- **[Image generation](#image-generation).** Z-Image Turbo and Qwen-Image 2.1 Turbo through Swift and MLX.
+- **[Image generation](#image-generation).** Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo through Swift and MLX.
 - **Local API.** OpenAI- and Anthropic-compatible chat endpoints, plus image and audio routes, from the app or `turbospark-server`.
 
 ## Install
@@ -358,16 +358,17 @@ The low-memory result is primarily an MoE result. Dense models run, but they do 
 
 ## Image generation
 
-The app generates images on your Mac with two models. Choose one from the Model menu on the Images screen, or download it from the model manager. Both run through Swift and MLX, and the same models can be served from the local API at `POST /v1/images/generations`.
+The app generates images on your Mac with three models. Choose one from the Model menu on the Images screen, or download it from the model manager. Both run through Swift and MLX, and the same models can be served from the local API at `POST /v1/images/generations`.
 
 | Model | Alias | Steps | 1024 x 1024 on an M4 Max | Peak memory | License |
 | --- | --- | --- | --- | --- | --- |
 | Z-Image Turbo, 8-bit | `z-image-turbo-mlx-8bit` | 9 | about 1 to 1.5 minutes | 12.8 GiB | Apache-2.0 |
 | Qwen-Image 2.1 Turbo, mixed 4-bit and 8-bit | `qwen-image-2.1-turbo-mlx-mixed-4bit` | 8 | about 1.5 minutes | 11.2 GiB | Qwen Research License, non-commercial |
+| Anima Turbo (anime and illustration), 8-bit | `anima-turbo-mlx-8bit` | 8 | about 17 to 21 seconds | 9.6 GiB | CircleStone Labs Non-Commercial License |
 
 Z-Image Turbo also has smaller 2-bit, 4-bit, and q4 exports for Macs with less memory. Qwen-Image 2.1 Turbo took 20 to 26 seconds for a 512 x 512 image.
 
-These are measurements from one machine, not promises. Z-Image Turbo is a median of three runs (58 s in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), 87 s in an earlier set). Qwen-Image 2.1 Turbo is a single run (96 s) and took 153 s once while the machine was busy. See [`docs/QWEN_IMAGE_21_TURBO.md`](docs/QWEN_IMAGE_21_TURBO.md) for the conditions.
+These are measurements from one machine, not promises. Z-Image Turbo is a median of three runs (58 s in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), 87 s in an earlier set). Qwen-Image 2.1 Turbo is a single run (96 s) and took 153 s once while the machine was busy. Anima Turbo is seven runs (see [`docs/ANIMA.md`](docs/ANIMA.md)). You may use images made with Anima commercially, but not the model itself. See [`docs/QWEN_IMAGE_21_TURBO.md`](docs/QWEN_IMAGE_21_TURBO.md) for the conditions.
 
 Models on an external drive or in another folder show up if you add the folder under Settings > Models > Additional Model Folders. Removing one from the list leaves its files where they are.
 
@@ -529,7 +530,7 @@ The benchmark times are client wall-clock numbers that include local HTTP and Sw
 | Local API | OpenAI-compatible and Anthropic-compatible chat endpoints, plus image generation and audio routes, from `turbospark-server` or the app |
 | Model intake | Catalog installs, Hugging Face header probes, GGUF intake, MLX quantized checkpoints, and `.gturbo` packing |
 | Vision | Unlimited-OCR-2 document reading (`turbospark-ocr`), and image input on ten checkpoint families (Qwen GDN, Qwen3-VL, Qwen2.5-VL, Gemma 4, LFM3-VL, LLaVA-1.5, Pixtral, MiniCPM-V, Muse Glimmer, DeepSeek-VL2-tiny), listed under the model table |
-| Image generation | Z-Image Turbo and Qwen-Image 2.1 Turbo in the app, about 1 to 2 minutes per 1024 x 1024 image on an M4 Max. See [Image generation](#image-generation) |
+| Image generation | Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo in the app, about 20 seconds to 2 minutes per 1024 x 1024 image on an M4 Max. See [Image generation](#image-generation) |
 | Humanize | Local rewrites with `humanizer-12b`, user rules applied outside the model, and an audit of dropped or invented numbers. See [Humanize](#humanize) |
 | Audio | Whisper, Qwen3-ASR, and FluidAudio Core ML / ANE speech to text, Kokoro (Metal and ANE) and Qwen3-TTS speech, Silero VAD, MegaTTS3 voice cloning (Metal on macOS), and meeting speaker intelligence. See [Audio](#audio) |
 | Music | MiniMax Music 3 native Metal generation (4-bit, 6-bit, 8-bit, bf16, mxfp8), experimental 8-step Turbo LoRA checkpoint, ACE-Step 1.5 Turbo (text to music and restyle), ACE Music V1 Flash (text to music), prompt builder, and HTTP API (MiniMax). See [Music generation](#music-generation) |

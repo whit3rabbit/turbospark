@@ -1,10 +1,10 @@
 # TurboSparkApp Package
 
 ## Overview
-Swift package (`swift/TurboSparkApp/Package.swift`, macOS 14+) for the macOS app. Targets: `TurboSparkAppResources`, `ComputerUseKit`, `TurboSparkComputerUse`, `TurboSparkApp`, benchmark executables `ZImageMLXBenchmark` and `QwenImageMLXBenchmark`, plus fixtures and `TurboSparkAppTests`.
+Swift package (`swift/TurboSparkApp/Package.swift`, macOS 14+) for the macOS app. Targets: `TurboSparkAppResources`, `ComputerUseKit`, `TurboSparkComputerUse`, `TurboSparkApp`, benchmark executables `ZImageMLXBenchmark`, `QwenImageMLXBenchmark` and `AnimaMLXBenchmark`, plus fixtures and `TurboSparkAppTests`.
 
 ## Local Interface & Invariants
-- Depends on local `../TurboSpark`, OpenKind (sibling checkout, or pinned revision via `OPENKIND_RELEASE_REVISION` and `OPENKIND_PACKAGE_URL`), vendored ZImage, QwenImage, Qwen3TTS, SQLCipher, MarkdownUI, Syntext, Sparkle and FluidAudio [Package.swift:dependencies].
+- Depends on local `../TurboSpark`, OpenKind (sibling checkout, or pinned revision via `OPENKIND_RELEASE_REVISION` and `OPENKIND_PACKAGE_URL`), vendored ZImage, QwenImage, Anima, Qwen3TTS, SQLCipher, MarkdownUI, Syntext, Sparkle and FluidAudio [Package.swift:dependencies].
 - Resources live in their own target with a hand-written lookup; the executable target must declare none or SwiftPM generates a colliding `Bundle.module` [Package.swift: targets comment].
 - FluidAudio is pinned exactly (0.15.5) because later versions break this app's link [Package.swift: FluidAudio comment].
 - Syntext is pinned exactly (2.7.2); see the manifest comment for why older tags must not be pinned [Package.swift: Syntext comment].

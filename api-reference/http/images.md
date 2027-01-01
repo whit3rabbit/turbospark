@@ -5,7 +5,7 @@ icon: image
 
 # Images API
 
-`turbospark-server` provides OpenAI-compatible image generation endpoints for local diffusion models running on Apple Silicon (e.g. Z-Image Turbo and Qwen-Image 2.1 Turbo).
+`turbospark-server` provides OpenAI-compatible image generation endpoints for local diffusion models running on Apple Silicon (e.g. Z-Image Turbo, Qwen-Image 2.1 Turbo, and Anima Turbo).
 
 Dedicated OpenAPI specification: [`images.openapi.yaml`](../openapi/images.openapi.yaml)
 
@@ -32,7 +32,7 @@ curl http://127.0.0.1:8080/v1/images/generations \
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `model` | string | required | Image model alias (e.g., `z-image-turbo`, `qwen-image-2.1-turbo`). |
+| `model` | string | required | Image model alias (e.g., `z-image-turbo`, `qwen-image-2.1-turbo`, `anima-turbo-mlx-8bit`). |
 | `prompt` | string | required | Detailed text description of the image to generate. |
 | `size` | string | `1024x1024` | Resolution format `WIDTHxHEIGHT`. Supported dimensions range from 512 to 1024 (multiples of 16). |
 | `n` | integer | `1` | Number of images to generate (1 to 4). |

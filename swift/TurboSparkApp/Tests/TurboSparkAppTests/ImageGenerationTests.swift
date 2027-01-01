@@ -221,6 +221,46 @@ final class ImageGenerationTests: XCTestCase {
         XCTAssertFalse(AppModel.testedImageModelAliases.contains("qwen-image-2.1-mlx-4bit"))
     }
 
+    private func animaModel(sourcePath: String?) -> ImageInstalledModel {
+        ImageInstalledModel(
+            alias: "anima-turbo-mlx-8bit",
+            modelID: "mflux-community/anima-turbo-mflux-q8",
+            revision: "02978337f7bd0b32d5e0ce6c189b79300fe81ff2",
+            path: "/models/anima.image.gturbo",
+            width: 1024,
+            height: 1024,
+            schedulerSteps: 8,
+            quantization: "mlx-affine-linear-weights-group-64-bits-8",
+            sourcePath: sourcePath)
+    }
+
+    /// An unrouted family falls through to the Z-Image session, which would
+    /// load these weights into the wrong model.
+    func testAnimaRoutesToItsOwnSession() throws {
+        let source = FileManager.default.temporaryDirectory
+            .appendingPathComponent("anima-session-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        let installed = animaModel(sourcePath: source.path)
+        XCTAssertTrue(AppModel.supportsMLXImageModel(modelID: installed.modelID))
+        XCTAssertFalse(
+            AppModel.supportsMLXImageModel(modelID: "mflux-community/anima-base-mflux-q8"))
+        XCTAssertTrue(AppModel.testedImageModelAliases.contains(installed.alias))
+        let session = try AppModel().sharedImageSession(for: installed)
+        XCTAssertTrue(session is AnimaImageGenerationSession)
+        XCTAssertThrowsError(try AnimaImageGenerationSession(model: animaModel(sourcePath: nil)))
+    }
+
+    func testNonCommercialImageModelsShowTheirTerms() {
+        for modelID in [
+            "mflux-community/anima-turbo-mflux-q8", "Sawfwair/Qwen-Image-2.1-Turbo-MLX-Mixed-4bit",
+        ] {
+            XCTAssertTrue(ImageModelTerms.applies(to: ImageModelFamily.family(for: modelID)))
+        }
+        XCTAssertFalse(ImageModelTerms.applies(to: "z-image"))
+    }
+
     private func qwenTurboModel(sourcePath: String?) -> ImageInstalledModel {
         ImageInstalledModel(
             alias: "qwen-image-2.1-turbo-mlx-mixed-4bit",

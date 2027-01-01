@@ -34,6 +34,7 @@ let package = Package(
         openKindDependency,
         .package(path: "Vendor/ZImage"),
         .package(path: "Vendor/QwenImage"),
+        .package(path: "Vendor/Anima"),
         .package(path: "Vendor/Qwen3TTS"),
         .package(path: "Vendor/VoiceIsolatorMLX"),
         .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.10.0"),
@@ -87,6 +88,7 @@ let package = Package(
                 .product(name: "OpenKind", package: openKindRevision == nil ? "openkind" : openKindIdentity),
                 .product(name: "ZImage", package: "zimage"),
                 .product(name: "QwenImage", package: "qwenimage"),
+                .product(name: "Anima", package: "anima"),
                 .product(name: "Qwen3TTS", package: "qwen3tts"),
                 .product(name: "VoiceIsolatorMLX", package: "voiceisolatormlx"),
                 .product(name: "SQLCipher", package: "SQLCipher.swift"),
@@ -184,6 +186,12 @@ let package = Package(
             name: "QwenImageMLXBenchmark",
             dependencies: [.product(name: "QwenImage", package: "qwenimage")],
             path: "Benchmarks/QwenImageMLXBenchmark",
+            exclude: ["EGM.md"]
+        ),
+        .executableTarget(
+            name: "AnimaMLXBenchmark",
+            dependencies: [.product(name: "Anima", package: "anima")],
+            path: "Benchmarks/AnimaMLXBenchmark",
             exclude: ["EGM.md"]
         ),
         .target(
