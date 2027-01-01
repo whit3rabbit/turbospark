@@ -1573,7 +1573,45 @@ for try await event in imageSession.generate(options) {
 }
 ```
 
-The encoded JSON contains `prompt`, `seed`, `width`, `height`, and `steps`.
+The encoded JSON contains `prompt`, `seed`, `width`, `height`, `steps`, and
+`loras`. Options saved without `loras` still decode.
+
+**LoRAs.** `ImageLoRA(name:strength:)` is the shared type, in
+`ImageGenerateOptions.loras` and `ServerImageRequest.loras`. Only Anima Turbo
+uses LoRAs, and `TurboSparkImageSession` cannot draw it. So its `generate` throws
+when `loras` is not empty, and does not draw a plain image instead. A host that serves images with its own engine gets
+the names and strengths from `TurboSparkServer.pollImageEvents()`. The server
+has checked the count, the strength range and that no name is a path. Finding
+the file by that name is the host's work, and it must refuse a name it does not
+know.
+
+**Anima Turbo.** Its engine is MLX, which this library does not link.
+`TurboSparkMLXImageSession` runs the `turbospark-image-mlx` helper instead, the
+one `turbospark image` uses. It takes LoRA files, not library names:
+
+```swift
+let rows = try TurboSparkCatalog.imageInstalled()
+guard let model = rows.first(where: { $0.family == "anima-turbo" }) else { return }
+let session = try TurboSparkMLXImageSession(model: model)
+let style = URL(fileURLWithPath: "/path/to/style.safetensors")
+for try await event in session.generate(
+    prompt: "masterpiece, best quality, score_7, safe, scenery, lighthouse",
+    seed: 42,
+    loras: [.init(url: style, strength: 0.6)])
+{
+    if case .finished(let png) = event { try png.write(to: outputURL) }
+}
+```
+
+- The helper comes from `TURBOSPARK_IMAGE_MLX_BIN`, then `Contents/Helpers` of
+  the running app, then `/Applications/TurboSpark.app`. `init(model:helper:)`
+  takes another one. Without a helper, `init` throws.
+- Each image starts the helper and loads the model again. Images in one process
+  take turns, because one needs about 10 GiB. To keep the model loaded between
+  images, use the image API of the running app.
+- Cancelling the task that reads the stream stops the helper.
+- The App Sandbox can block it: the helper is a separate program and reads the
+  model folder and the LoRA files by path. This has not been tried.
 The app's `Images` destination stores the PNG below the active profile's
 `AppStorageRoot` only after the job succeeds and the user saves it. The saved
 request metadata powers deterministic regeneration and the Gallery carousel.
