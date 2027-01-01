@@ -2,9 +2,9 @@ import XCTest
 
 @testable import TurboSparkApp
 
-/// Tools in Chat. A Chat turn has no project, so the only thing keeping a
-/// model from editing files or running a shell there is that the rootless
-/// filter and the toggle both hold.
+/// Tools in Chat. A Chat turn has no project, so its file and shell tools work
+/// in the chat's own folder (`ChatWorkingFolderTests`) and the toggle decides
+/// whether it is offered any tools at all.
 @MainActor
 final class ChatToolsTests: XCTestCase {
     private func chatTools(enabled: Bool) -> TurnAvailableTools {
@@ -16,17 +16,14 @@ final class ChatToolsTests: XCTestCase {
             webToolsEnabled: true)
     }
 
-    func testChatOffersRootlessToolsOnly() {
-        let available = chatTools(enabled: true)
-        let names = available.definitions.map { $0.function.name.lowercased() }
-        XCTAssertFalse(names.isEmpty, "Chat tools on must offer something, or the toggle does nothing.")
-        for name in names {
-            XCTAssertFalse(
-                AppToolRegistry.workspaceRootedToolNames.contains(name),
-                "\(name) needs a workspace root and Chat has none.")
+    func testChatOffersEveryToolThatDoesNotNeedAProject() {
+        let names = Set(chatTools(enabled: true).definitions.map { $0.function.name.lowercased() })
+        for name in ["websearch", "bash", "bashoutput", "killshell", "fileread", "filewrite", "fileedit", "grep"] {
+            XCTAssertTrue(names.contains(name), "\(name) must be offered in Chat: \(names.sorted())")
         }
-        XCTAssertTrue(names.contains("websearch"), "The headline Chat tool must be offered.")
-        XCTAssertTrue(available.deferredMcpTools.isEmpty, "MCP tools stay Projects-only.")
+        XCTAssertTrue(
+            names.isDisjoint(with: AppToolRegistry.projectOnlyToolNames),
+            "\(names.intersection(AppToolRegistry.projectOnlyToolNames)) need a project's code.")
     }
 
     func testChatOffersNothingWhenTheToggleIsOff() {

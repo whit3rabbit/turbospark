@@ -43,7 +43,7 @@ extension AppModel {
         let originStep = pendingToolCallStep
         // The LIVE project, as a parked card's replay uses: the edit is a new
         // decision point, so a policy tightened while the card waited applies.
-        let captured = pendingToolCallProject ?? selectedProject
+        let captured = pendingCallProject
         let live = liveProject(matching: captured)
         clearPendingToolCall()
 

@@ -93,8 +93,8 @@ extension AppToolCatalog {
     /// added to a list shows up here with no second table to keep in step. The
     /// MCP-and-custom switch is not listed because it has no fixed members.
     ///
-    /// `rootless` drops the tools that need a workspace root. Chat has none, so
-    /// listing `read` or `bash` there would offer a switch that changes nothing.
+    /// `rootless` drops the tools that need a project's code. A chat with no
+    /// project folder is never offered them, so a switch would change nothing.
     ///
     /// `agentType` keeps only tools that agent profile is ever offered (a Chat
     /// turn or a researcher project has no shell, and no automation tools), so
@@ -123,7 +123,7 @@ extension AppToolCatalog {
                 let key = profileKey(for: tool.function.name)
                 guard offeredKeys?.contains(key) ?? true,
                       !isMcpOrCustomTool(named: tool.function.name),
-                      !(rootless && AppToolRegistry.workspaceRootedToolNames.contains(tool.function.name.lowercased())),
+                      !(rootless && !AppToolRegistry.worksWithoutProject(tool.function.name)),
                       seen.insert(key).inserted
                 else { continue }
                 entries.append(ToolProfileEntry(

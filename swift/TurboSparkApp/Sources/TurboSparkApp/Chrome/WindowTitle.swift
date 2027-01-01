@@ -30,13 +30,12 @@ struct WindowTitle: ViewModifier {
         }
     }
 
-    /// The mode picked in the sidebar, what the pane holds, or the chat's
-    /// project.
-    private var subtitle: String {
+    /// The mode picked in the sidebar, what the pane holds, or the project the
+    /// chat's next turn uses.
+    var subtitle: String {
         switch model.activeSection {
         case .chat:
-            let project = model.projects.first { $0.id == model.selectedChat.projectID }
-            return project?.name ?? ""
+            return model.nextTurnProject?.name ?? ""
         case .images:
             return model.imagesMode == .organize
                 ? AppStrings.localized("\(model.savedImageArtifacts.count) image(s)")

@@ -239,18 +239,20 @@ extension AppToolRegistry {
     ]).union(writeFileAliases).union(editFileAliases).union(ComputerUseToolDefinitions.toolNames)
 
     /// Tool names whose handler resolves a filesystem path or spawns a
-    /// process, and therefore cannot run without a project root.
+    /// process, and therefore cannot run without a working folder: the
+    /// project's, or the chat's own (`ChatWorkingFolder`) when it has none.
     ///
     /// `memory_search` and `memory_explain` are deliberately NOT here: they
     /// read the profile-scoped ledger and work in a projectless chat (only
     /// `scope: project` needs a root, and the executor answers that itself).
     /// `memory` is here because its project-scope write resolves a root.
     ///
-    /// The complement of this set inside `supportedToolNames` is the group
-    /// that works in a projectless chat (`skill`, `todowrite`, `agent`).
     /// Every `mcp__server__tool` call is treated as
     /// rooted too: `executeMcpCall` passes the root as the server's working
     /// directory, so there is no correct value to pass without one.
+    ///
+    /// Membership no longer decides what a projectless chat is offered;
+    /// `projectOnlyToolNames` does.
     static let workspaceRootedToolNames: Set<String> = Set<String>([
         "list_directory", "list_dir", "ls", "glob",
         "read_file", "view_file", "cat", "fileread", "read",
@@ -276,6 +278,17 @@ extension AppToolRegistry {
         "listmcpresources", "list_mcp_resources", "list_resources",
         "readmcpresource", "read_mcp_resource", "read_resource"
     ]).union(writeFileAliases).union(editFileAliases)
+
+    /// The rooted tools that mean nothing without a project's own code: a
+    /// worktree is a second checkout of a repository, and the language servers
+    /// read a project's sources and settings. Neither offered nor run in a chat
+    /// with no project folder. Everything else in `workspaceRootedToolNames`
+    /// only needs a folder.
+    static let projectOnlyToolNames: Set<String> = [
+        "project_diagnostics", "document_symbols", "workspace_symbols",
+        "enterworktree", "enter_worktree",
+        "exitworktree", "exit_worktree",
+    ]
 
     /// Whether `execute(call:in:)` has a real handler for `toolName`.
     public static func isImplemented(_ toolName: String, projectURL: URL? = nil) -> Bool {

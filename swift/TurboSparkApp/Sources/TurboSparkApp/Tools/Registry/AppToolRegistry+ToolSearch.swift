@@ -104,13 +104,19 @@ extension AppToolRegistry {
             ])
         }
 
+        // The server process starts in this folder.
+        guard let rootURL = workingRoot(project: project, chatID: chatID) else {
+            throw NSError(domain: "TurboSparkToolSearch", code: 9, userInfo: [
+                NSLocalizedDescriptionKey: "'\(name)' needs a project workspace or a chat to run in."
+            ])
+        }
         var output = try await executeMcpCall(
             serverName: serverName,
             toolName: toolName,
             arguments: stringArguments,
             wireArguments: McpWireArguments.build(strings: stringArguments, original: arguments),
             project: project,
-            rootURL: project?.rootDirectoryURL ?? URL(fileURLWithPath: "/dev/null"))
+            rootURL: rootURL)
         let postResults = await AppHookExecutionEngine.shared.dispatch(
             event: .postToolUse,
             sessionID: sessionID,

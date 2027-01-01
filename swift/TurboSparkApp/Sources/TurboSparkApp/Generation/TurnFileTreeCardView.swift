@@ -34,7 +34,7 @@ struct TurnFileTreeCardView: View {
             SourceLineViewerSheet(
                 displayPath: entry.path,
                 resolution: SourceLineViewer.resolve(
-                    path: entry.path, projectRoot: model.selectedProject?.rootDirectoryURL),
+                    path: entry.path, projectRoot: model.selectedChatToolRoot),
                 requested: nil,
                 readAt: nil)
         }

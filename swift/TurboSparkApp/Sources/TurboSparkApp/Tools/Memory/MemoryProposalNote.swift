@@ -34,7 +34,10 @@ public struct MemoryProposalNote: Equatable, Sendable {
         let body = arguments["content"] ?? arguments["memory"] ?? arguments["text"] ?? ""
         let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw: String
-        if (arguments["scope"] ?? "project").lowercased() == "profile" {
+        // With no scope named, the output says which default the executor took.
+        let namedScope = arguments["scope"]?.lowercased()
+        if namedScope == "profile"
+            || (namedScope == nil && output.hasPrefix(Self.profileSavePrefix)) {
             guard output.hasPrefix(Self.profileSavePrefix) else { return nil }
             scope = .profile
             raw = body

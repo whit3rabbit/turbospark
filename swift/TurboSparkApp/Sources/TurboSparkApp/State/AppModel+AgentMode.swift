@@ -115,7 +115,7 @@ extension AppModel {
             break
         }
 
-        let classifier = makeAgentModeClassifier(project: project)
+        let classifier = makeAgentModeClassifier(project: project, chatID: chatID)
         let request = ClassifierRequest(
             toolName: call.name,
             category: call.category,
@@ -153,14 +153,14 @@ extension AppModel {
 
     /// The classifier for one decision, from the turn's own session and the
     /// mirrored hints. Tests inject `agentModeClassifierOverride` instead.
-    func makeAgentModeClassifier(project: AppProject?) -> ToolCallClassifying {
+    func makeAgentModeClassifier(project: AppProject?, chatID: UUID) -> ToolCallClassifying {
         if let override = agentModeClassifierOverride {
             return override
         }
         return LocalModelToolClassifier(
             session: session,
             hints: agentModeHints,
-            workspaceRoot: project?.rootDirectoryPath ?? "")
+            workspaceRoot: (project?.rootDirectoryURL ?? ChatWorkingFolder.location(for: chatID)).path)
     }
 
     /// The recent user text, capped, so the classifier can weigh intent

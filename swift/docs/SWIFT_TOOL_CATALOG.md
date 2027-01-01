@@ -71,7 +71,7 @@ Which tools a turn is offered can be narrowed with a tool profile (Settings, Too
 
 TurboSpark enforces two primary tool environments:
 - **Projects Mode**: All tools matching the active project profile are offered, including workspace-rooted file inspection/editing, codebase search, and terminal command execution.
-- **Chat Mode**: When tools are enabled (`chatToolsEnabled == true`, on by default and toggled from the composer Tools chip popover or settings), only **rootless** tools (web search, web fetch, browser automation, interactive questionnaires, planning, checklists, memory, and automation) are advertised and executed. Tools marked `Workspace Rooted: Yes` below are excluded in Chat mode to prevent path traversal or uncontrolled host terminal execution.
+- **Chat Mode**: When tools are enabled (`chatToolsEnabled == true`, on by default and toggled from the composer Tools chip popover or settings), the same kinds of tools are offered, and those marked `Workspace Rooted: Yes` below work in the chat's own private folder instead of a project. Worktree and language-server tools need a project and are not offered. See `SWIFT_TOOLS.md` section 3.
 
 
 ---

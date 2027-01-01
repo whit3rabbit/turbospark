@@ -296,7 +296,9 @@ public enum AppToolCatalog {
                 projectURL: project.rootDirectoryURL,
                 contextTokens: contextTokens,
                 webToolsEnabled: webToolsEnabled,
-                browserAvailability: browserAvailability) + computerTools
+                browserAvailability: browserAvailability)
+                .filter { project.rootDirectoryURL != nil || AppToolRegistry.worksWithoutProject($0.function.name) }
+                + computerTools
             let visibleServers = AppToolCatalogMcp.visibleServers(
                 global: globalMcpServers, project: project)
             let mcpSnapshot = AppToolCatalogMcp.catalogSnapshot(
@@ -315,13 +317,16 @@ public enum AppToolCatalog {
             contextTokens: contextTokens,
             webToolsEnabled: webToolsEnabled,
             browserAvailability: browserAvailability
-        ).filter { tool in
-            !AppToolRegistry.workspaceRootedToolNames.contains(tool.function.name.lowercased())
-        } + computerTools
+        ).filter { AppToolRegistry.worksWithoutProject($0.function.name) } + computerTools
+        // App-level and user-scope plugin servers only: with no project there
+        // is no project config to read. Same approval gate as in a project.
+        let mcpSnapshot = AppToolCatalogMcp.catalogSnapshot(
+            servers: AppToolCatalogMcp.visibleServers(global: globalMcpServers, project: nil),
+            permissions: nil)
         return TurnAvailableTools(
-            definitions: chatDefinitions,
+            definitions: chatDefinitions + mcpSnapshot.definitions,
             promptDefinitions: chatDefinitions,
-            deferredMcpTools: [])
+            deferredMcpTools: mcpSnapshot.deferredDescriptors)
     }
 
     /// Generates Markdown / XML system prompt guidance for tool use.

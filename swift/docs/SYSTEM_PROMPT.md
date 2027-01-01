@@ -73,10 +73,10 @@ part of the contract:
 | 10 | MCP servers | Visible project and global MCP servers | When one or more servers are active |
 
 A projectless Chat-mode turn can contain the user prompt plus app-wide identity
-sections only. It is not
-offered tools, skills, memory, workspace data, or project rules. Tool parsing
-has the same independent project gate, so a model cannot execute a call it was
-not offered.
+sections, and with Tools on, a short note about the chat's own folder and the
+tool catalog. It gets no skills, project memory, workspace data, or project
+rules. Tool parsing has the same independent Tools gate, so a model cannot
+execute a call it was not offered.
 
 The per-chat prompt replaces the selected app-wide prompt. A personality is
 independent of that replacement and still applies. None means no personality

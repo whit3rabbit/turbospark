@@ -218,6 +218,7 @@ final class AgentLoopReviewFixesTests: XCTestCase {
         project.permissions.replFileAccessRoots = ["/tmp/work"]
         model.projects = [project]
         model.selectedProjectID = project.id
+        model.interactionMode = .projects
 
         for mode in [AppPermissionMode.agentAuto, .auto, .agentAuto] {
             model.setEffectivePermissionMode(mode)

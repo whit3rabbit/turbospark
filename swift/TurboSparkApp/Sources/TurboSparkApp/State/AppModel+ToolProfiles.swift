@@ -33,14 +33,17 @@ extension AppModel {
 
     // MARK: Composer overrides
 
-    /// Chat has no workspace root, so the tools that need one are neither
-    /// listed nor counted there.
-    public var toolsContextIsRootless: Bool { interactionMode == .chat }
+    /// Whether the next turn has no project folder. Its file and shell tools
+    /// use the chat's own folder (`ChatWorkingFolder`), and the tools that need
+    /// a project's code are neither listed nor counted.
+    public var toolsContextIsRootless: Bool {
+        interactionMode == .chat || turnProject(chatID: selectedChatID)?.rootDirectoryURL == nil
+    }
 
     /// The tools the composer lists for this mode: those the turn's agent
-    /// profile is ever offered, without the workspace-rooted ones in Chat.
+    /// profile is ever offered, without the project-only ones in Chat.
     public var toolGroupsForContext: [ToolProfileGroup] {
-        let agentType: AppAgentType = toolsContextIsRootless
+        let agentType: AppAgentType = interactionMode == .chat
             ? .general
             : (turnProject(chatID: selectedChatID)?.agentType ?? .coder)
         return AppToolCatalog.profileGroups(agentType: agentType, rootless: toolsContextIsRootless)
@@ -61,9 +64,7 @@ extension AppModel {
     public var toolsAreOn: Bool {
         if interactionMode == .chat && !chatToolsEnabled { return false }
         if interactionMode == .projects && turnProject(chatID: selectedChatID) == nil { return false }
-        // MCP and custom tools are Projects-only, so they only count there.
-        let mcp = !toolsContextIsRootless && activeToolProfile.includesMcpAndCustom
-        return activeToolCounts.enabled > 0 || mcp
+        return activeToolCounts.enabled > 0 || activeToolProfile.includesMcpAndCustom
     }
 
     /// The permission row the picker labels a tool with: this turn's project
@@ -116,8 +117,8 @@ extension AppModel {
         _ edit: (inout AppToolProfile, _ universe: [String]) -> Void
     ) {
         // The full universe, not this mode's: collapsing "everything the
-        // composer lists" to "no allowlist" in Chat would switch the file and
-        // shell tools on the moment the user changes to Projects.
+        // composer lists" to "no allowlist" in Chat would switch the
+        // project-only tools on the moment the user changes to Projects.
         let universe = AppToolCatalog.profileGroups().flatMap { $0.entries.map(\.id) }
         var candidate = toolProfileOverride ?? selectedToolProfile
         edit(&candidate, universe)

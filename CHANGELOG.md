@@ -46,7 +46,24 @@ when this file gets updated relative to the version bump and the tag.
   pages and in the model's details in Installed and Discover, in all 21
   languages.
 
+### Changed
+- A chat with no project can now read, write and search files, run shell
+  commands, and use your custom tools and app-level MCP servers. They work in a
+  private folder that belongs to the chat, never in your home folder. Shell
+  commands and file writes still ask first by default. Deleting the chat moves
+  a folder with files in it to the Trash. Worktree and code-diagnostic tools
+  still need a project.
+
 ### Fixed
+- A tool call approved in a chat with no project no longer runs in the folder
+  of the project selected in the sidebar.
+- The approval mode shown in the Chats view is the one its chats use. With a
+  project selected, it showed and changed that project's mode.
+- The composer and window title no longer name a project in the Chats view,
+  where messages do not use one. The composer's MCP server switch there now
+  changes the server itself instead of a setting in that project.
+- A model that calls a tool it was not offered is told which tools it has,
+  instead of leaving raw tool markup as its reply.
 - OmniVoice's install terms say its weights are for non-commercial use only
   (CC BY-NC). They called the model Apache-2.0, which covers only its code.
 - Retry works on a failed audio download whose Hugging Face owner has since

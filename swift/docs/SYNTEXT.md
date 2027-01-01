@@ -22,8 +22,9 @@ Code indexing is scoped to **projects** and requires both gates:
   and per project via `AppProject.syntextIndexEnabled` (default off for new and
   previously saved projects). When either gate is off, search uses the
   unindexed scan (`searchCode`).
-- Search tools are workspace-rooted (`workspaceRootedToolNames`), so a chat
-  with no project is refused before dispatch and never reaches either path.
+- Search tools are workspace-rooted (`workspaceRootedToolNames`). A chat with
+  no project searches its own folder (`ChatWorkingFolder`) with the unindexed
+  scan, because only a project can opt in to an index.
 - Selecting an opted-in project, or launching with one selected, opens or
   builds its index in the background. Activations carry an ordered token, so
   rapid switches cannot land out of order. Selecting another project releases

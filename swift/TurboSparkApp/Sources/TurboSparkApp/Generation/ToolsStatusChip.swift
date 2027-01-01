@@ -14,8 +14,7 @@ struct ToolsStatusChip: View {
     var body: some View {
         let isOn = model.toolsAreOn
         let (count, total) = model.activeToolCounts
-        let mcpApplies = !model.toolsContextIsRootless
-        let isSubset = count < total || (mcpApplies && !model.activeToolProfile.includesMcpAndCustom)
+        let isSubset = count < total || !model.activeToolProfile.includesMcpAndCustom
         AppChip(
             isSubset
                 ? Text("Tools \(count)/\(total)", bundle: .module)
@@ -86,8 +85,7 @@ struct ToolsPopoverView: View {
                             }
                         }
                     }
-                    // MCP servers and custom tools are Projects-only.
-                    if !model.toolsContextIsRootless { mcpRow }
+                    mcpRow
                 }
             }
             .frame(maxHeight: 280)

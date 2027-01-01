@@ -181,6 +181,11 @@ public enum SubagentRunner {
         let offeredTools = availableTools ?? captureAvailableTools(for: agent, project: project)
         let allowed = offeredTools.promptDefinitions
 
+        if project?.rootDirectoryURL == nil,
+           let folder = AppToolRegistry.chatFolderPrompt(offering: allowed) {
+            sections.append(folder)
+        }
+
         if !allowed.isEmpty {
             var lines: [String] = []
             lines.append("## Available Tools")
@@ -237,15 +242,14 @@ public enum SubagentRunner {
             browserAvailability: browserAvailability)
             .filter { agent.isToolAllowed($0.function.name) }
             .filter { !isCoordinatorOnlyTool($0.function.name) }
+            .filter { project?.rootDirectoryURL != nil || AppToolRegistry.worksWithoutProject($0.function.name) }
         if coordinatorChannel, offersCoordinatorChannel(agent),
             AppToolRegistry.isImplemented(AgentToolDefinitions.respondToCoordinator.function.name)
         {
             baseTools.append(AgentToolDefinitions.respondToCoordinator)
         }
-        let servers = project.map {
-            AppToolCatalogMcp.visibleServers(
-                global: GlobalMcpFileStore.load().servers, project: $0)
-        } ?? []
+        let servers = AppToolCatalogMcp.visibleServers(
+            global: GlobalMcpFileStore.load().servers, project: project)
         let mcpSnapshot = AppToolCatalogMcp.catalogSnapshot(
             servers: servers, permissions: project?.permissions)
         let mcpDefinitions = mcpSnapshot.definitions

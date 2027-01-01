@@ -150,6 +150,20 @@ enum ToolCallDispatchGate {
         // from being rediscovered and turned into a retry or dispatch.
         let inspectionText = removing(
             candidates.map(\.sourceRange), from: content)
+        // A call in the checkpoint's own markup for a tool this turn did not
+        // offer. The engine's parser refuses an unknown name and releases the
+        // markup as text, so the reply would otherwise be that raw markup.
+        if dispatchableCalls.isEmpty, refusals.isEmpty,
+           let name = ForgeGuardrailsEngine.unofferedCallName(
+               in: inspectionText, availableTools: availableTools)
+        {
+            return ToolCallDispatchGateResult(
+                dispatchableCalls: [],
+                refusals: [.unavailableTool(name: name)],
+                preservedContent: preservedContent,
+                retryNudge: ForgeGuardrailsEngine.unofferedCallNudge(
+                    name: name, availableTools: availableTools))
+        }
         switch ForgeGuardrailsEngine.inspect(
             text: inspectionText,
             // Completed parser matches have already passed the recursive

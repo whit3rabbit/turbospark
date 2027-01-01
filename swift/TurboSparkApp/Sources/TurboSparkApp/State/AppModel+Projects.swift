@@ -59,6 +59,28 @@ extension AppModel {
         return project(forChat: chatID)
     }
 
+    /// The project the card on screen was proposed under, nil included.
+    ///
+    /// A call proposed in a chat with no project carries a chat ID and a nil
+    /// project. Reading that nil as "use the selected project" ran the approved
+    /// command in a folder the card had not named. The selection is only the
+    /// answer when nothing recorded where the call came from.
+    var pendingCallProject: AppProject? {
+        pendingToolCallChatID == nil ? pendingToolCallProject ?? selectedProject : pendingToolCallProject
+    }
+
+    /// The project the open chat's next turn runs under, and the only one the
+    /// composer and the window title may name. The Chats view keeps the
+    /// sidebar's project selected as a list filter, but its turns use none.
+    var nextTurnProject: AppProject? { turnProject(chatID: selectedChatID) }
+
+    /// Where the open chat's relative tool paths point, for showing a file a
+    /// tool read or wrote.
+    var selectedChatToolRoot: URL? {
+        nextTurnProject?.rootDirectoryURL
+            ?? ChatWorkingFolder.existing(for: selectedChatID) ?? selectedProject?.rootDirectoryURL
+    }
+
     /// Creates and persists a new codebase project.
     @discardableResult
     public func createProject(

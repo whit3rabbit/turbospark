@@ -156,7 +156,8 @@ final class SwiftToolCallValidationTests: XCTestCase {
     }
 
     func testTurnSnapshotPreservesPromptVocabularyAndRuntimeFilters() {
-        let project = AppProject(name: "fixture", agentType: .researcher)
+        let project = AppProject(
+            name: "fixture", rootDirectoryPath: NSTemporaryDirectory(), agentType: .researcher)
         let contextTokens = 4096
         let expected = AppToolCatalog.tools(
             for: project.agentType,

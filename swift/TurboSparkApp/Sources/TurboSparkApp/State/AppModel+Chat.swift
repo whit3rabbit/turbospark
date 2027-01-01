@@ -354,6 +354,7 @@ extension AppModel {
         // its notification once the chat row is gone), and a shell would
         // outlive the conversation that was its only scope.
         stopBackgroundWork(forDeletedChat: id)
+        ChatWorkingFolder.remove(chatID: id)
         // The goal dies with the chat as well: its idle timer would
         // otherwise fire for a chat with no row and re-arm forever.
         teardownGoal(chatID: id)

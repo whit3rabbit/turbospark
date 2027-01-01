@@ -61,9 +61,7 @@ struct PromptComposerFooter: View {
 
             RemoteModelPill(model: model, store: model.remoteProviders)
 
-            if model.selectedProject != nil {
-                PromptProjectContextPill(model: model)
-            }
+            PromptProjectContextPill(model: model)
         }
     }
 

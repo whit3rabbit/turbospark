@@ -561,9 +561,9 @@ extension AppModel {
                 continuesLoop: false)
             return
         }
-        let root = project?.rootDirectoryURL ?? URL(fileURLWithPath: "/dev/null")
         let fingerprints = actionFusionEnabled && ToolActionFusion.validation(for: call) != nil
-            ? ToolActionFusion.fingerprints(for: call, rootURL: root) : []
+            ? AppToolRegistry.workingRoot(project: project, chatID: chatID)
+                .map { ToolActionFusion.fingerprints(for: call, rootURL: $0) } ?? [] : []
         let previousTodos = todos(for: chatID)
         let executed = await executeApprovedTool(
             call, project: project, chatID: chatID, preMutationFingerprints: fingerprints,
