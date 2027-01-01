@@ -134,3 +134,47 @@ fn muse_asks_for_the_gqa_shared_decode_kernel() {
         gpu::DecodeAttentionKernel::GqaShared
     );
 }
+
+/// Every width an OptiQ build stores besides INT4 resolves to the Steel tile,
+/// with the layout its index entry declares.
+#[test]
+fn every_optiq_width_resolves_to_the_steel_tile() {
+    use gpu::AffineSteelCodes::{Mlx, Q4_1};
+    let dir = std::env::temp_dir().join(format!(
+        "turbospark-muse-steel-widths-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let arch = turbospark_repack::build_synthetic_muse_optiq_install(&dir, VOCAB, 8, "tiny-optiq")
+        .expect("builds");
+    let runner = RealForwardRunner::open(&dir, arch).expect("opens");
+    let seen = |suffix: &str| {
+        let name = super::layer_tensor(
+            suffix.as_bytes()[0] as usize - b'0' as usize,
+            &format!("{}.weight", &suffix[2..]),
+        );
+        let (rows, cols, ..) = runner.index.entries[&name].shape;
+        let w = crate::real_forward_dispatch::affine_steel_matrix(
+            &runner.weights,
+            &runner.index,
+            &name,
+            rows as usize,
+            cols as usize,
+        )
+        .expect("resolves");
+        w.map(|w| match w.codes {
+            Mlx {
+                bits, group_size, ..
+            } => (bits, group_size),
+            Q4_1 => (0, 32),
+        })
+    };
+    assert_eq!(seen("0.self_attn.q_proj"), Some((8, 64)));
+    assert_eq!(seen("1.self_attn.q_proj"), Some((5, 128)));
+    assert_eq!(seen("1.self_attn.o_proj"), Some((5, 64)));
+    assert_eq!(seen("0.self_attn.k_proj"), Some((6, 64)));
+    assert_eq!(seen("0.self_attn.o_proj"), Some((6, 128)));
+    assert_eq!(seen("0.mlp.gate_proj"), Some((0, 32)));
+    assert_eq!(seen("0.mlp.up_proj"), None, "INT4 keeps its own entry");
+}

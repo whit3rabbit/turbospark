@@ -2744,6 +2744,26 @@ quality target fails on its digests by design, like QAD. One image prompt
 (three shapes) was answered correctly. Cross-engine KL, power, DFlash2
 speculation and long image prompts were not run.
 
+**OptiQ with Steel at every width, 2027-01-01, not frozen.** The native
+install above, INT4-only Steel against Steel for the 5, 6, 8-bit and Q4_1
+matrices too. `muse15_prefill_arm_timing` from two binaries run old, new, new,
+old, two rounds each, M4 Max, AC. One new round is left out of the ranges: all
+three arms slowed together in it (exact 52.1, Steel 138.8, Steel + GQA 144.7).
+
+| prefill, tok/s | INT4-only Steel | every width |
+|---|---|---|
+| 512 tokens, exact (unchanged code) | 53.6 to 56.6 | 56.6 |
+| 512 tokens, Steel | 99.5 to 100.4 | 142.3 |
+| 512 tokens, Steel + GQA (ships) | 109.3 to 109.7 | 161.9 to 162.0 |
+| 2,916 tokens, Steel + GQA, one round, host at load 12 | 96.5 | 127.4 |
+
+Against the exact arm with the bars above: Steel + GQA prompt end mean KL
+5.024e-6 (12/12 top-1), decode mean 1.242e-5, max 3.708e-4 (384/384). Steel
+alone: prompt end 1.023e-4, max 1.090e-3 (12/12), decode 1.285e-5 (383/384).
+Prefill of 2,916 tokens plus 32 decoded peaked at 528 MiB against 643 MiB, one
+process each, so read that as no growth and not as a saving. Decode code is
+unchanged.
+
 ## Humanizer 12B (dense Gemma 4, MLX INT8), first rows
 
 `humanizer-12b` (`cowWhySo/humanizer-12b-mlx-8bit` @ `baea046b`, a dense

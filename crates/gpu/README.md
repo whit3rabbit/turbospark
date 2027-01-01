@@ -42,6 +42,7 @@ gpu = { package = "turbospark-gpu", path = "../gpu" }
 - `dequant_iq_gemv.rs` & `dequant_q2_k_gemv.rs`: GGUF importance-quantized (IQ) codebook and Q2_K dispatches.
 - `dequant_q3_k_gemv.rs`, `dequant_q4_k_gemv.rs`, `dequant_q5_k_gemv.rs`, `dequant_q6_k_gemv.rs`, `dequant_q8_0_gemv.rs`: Standard GGUF k-quant dispatches. Q4_K and Q8_0 each have a wide-load GEMV paired with a batched verify GEMM (`dequant_kquant_gemm_batch.rs`); the pair is the default and `TURBOSPARK_GGUF_KERNEL=current` restores the previous kernels (see Environment switches).
 - `dequant_affine_bits.rs`: MLX affine matrices at 3, 5 or 6 bits and group 64 or 128, one row or a batch, from one kernel.
+- `dequant_affine_steel.rs`: the Steel prefill tile for 5, 6 and 8-bit affine and Q4_1 matrices. Prefill only, not bit-exact.
 - `dequant_ext_gemv.rs` & `dequant_legacy_gemv.rs`: further GGUF block-type GEMV dispatches.
 - `lamq.rs`, `moe_inkling2.rs`, `moe_inkling2_lamq.rs`, `inkling2_*.rs`: LookAtMyQuant (`docs/LAMQ.md`) coded GEMVs and the Inkling 2 routed-expert, batched, DSpark drafter, and layer-op dispatches.
 - `keep_warm.rs`: opt-in bounded `KeepWarm` thread that re-names resident buffers so macOS keeps their GPU mappings (default off, started by the caller).

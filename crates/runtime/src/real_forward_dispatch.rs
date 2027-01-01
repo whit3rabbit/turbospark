@@ -1312,6 +1312,80 @@ pub(crate) fn encode_gemm_rows(
     Ok(())
 }
 
+/// The view the Steel tile reads for a matrix stored at 5, 6 or 8 bits or as
+/// Q4_1, or `None` for any other dtype and for a shape the tile cannot serve.
+pub(crate) fn affine_steel_matrix<'a>(
+    weights: &'a gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    name: &str,
+    rows: usize,
+    cols: usize,
+) -> Result<Option<gpu::AffineSteelMatrix<'a>>, RealForwardError> {
+    let e = entry(index, name)?;
+    let base = index.header.index_size;
+    let bits = match e.dtype {
+        DTYPE_INT5_AFFINE => 5,
+        DTYPE_INT6_AFFINE => 6,
+        5 => 8,
+        DTYPE_GGUF_Q4_1 => 0,
+        _ => return Ok(None),
+    };
+    let codes = if bits == 0 {
+        let expected = gpu::KQuantBatchType::Q4_1.row_bytes(cols) * rows;
+        if e.size_bytes as usize != expected {
+            return Err(RealForwardError::Unsupported(format!(
+                "tensor {name}: Q4_1 packed size {} does not match {rows}x{cols} ({expected})",
+                e.size_bytes
+            )));
+        }
+        gpu::AffineSteelCodes::Q4_1
+    } else {
+        gpu::AffineSteelCodes::Mlx {
+            bits: bits as u32,
+            group_size: affine_group_size(e, name, rows, cols, bits)?,
+            scales_offset: weights.gpu_offset(e.scale_offset - base),
+            biases_offset: weights.gpu_offset(e.bias_offset - base),
+        }
+    };
+    let w = gpu::AffineSteelMatrix {
+        buffer: weights.buffer(),
+        weights_offset: weights.gpu_offset(e.file_offset - base),
+        rows,
+        cols,
+        codes,
+    };
+    Ok(gpu::affine_steel_supports(&w).then_some(w))
+}
+
+/// [`encode_gemm_rows`] with Steel on for every width the tile serves, not
+/// INT4 alone. Separate because Steel rounds differently from the scalar
+/// kernels: a family calls this only once its own gate covers those widths
+/// (Muse Glimmer's OptiQ build, `docs/BATCHED_PREFILL.md`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_gemm_rows_steel_any(
+    context: &mut gpu::MetalContext,
+    pass: &gpu::PassEncoder,
+    weights: &gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    name: &str,
+    rows: usize,
+    cols: usize,
+    x: (&gpu::MetalBuffer, u64),
+    y: (&gpu::MetalBuffer, u64),
+    batch: usize,
+) -> Result<(), RealForwardError> {
+    if batch >= STEEL_MIN_ROWS {
+        if let Some(w) = affine_steel_matrix(weights, index, name, rows, cols)? {
+            foundation::engaged!("prefill_steel_widths");
+            return gpu::encode_dequant_affine_steel(context, pass, &w, x, y, batch)
+                .map_err(RealForwardError::Gpu);
+        }
+    }
+    encode_gemm_rows(
+        context, pass, weights, index, name, rows, cols, x, y, batch, true,
+    )
+}
+
 /// The `router_topk_select_k8` kernel's semantics on the host: top-`k` by
 /// score with ties preferring the lower expert index, softmax over the
 /// selected scores only, each weight multiplied by that expert's

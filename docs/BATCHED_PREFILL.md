@@ -2078,10 +2078,10 @@ split as the llama flow. Numbers are in [BENCHMARKS.md](BENCHMARKS.md),
 
 - **Exact arm, 16 rows:** scalar M-row GEMMs, bit-identical to the per-token
   loop. `TURBOSPARK_PREFILL_STEEL=0` selects it.
-- **Steel arm, up to 64 rows, the default:** Steel INT4 GEMMs, held to a KL
-  bound by `crates/bench/tests/muse15_prefill_arm_probe.rs`. It needs at
-  least one INT4 projection. In a mixed-width install (OptiQ) the other
-  projections run their exact M-row kernels in slices of the same batch.
+- **Steel arm, up to 64 rows, the default:** Steel GEMMs, held to a KL bound
+  by `crates/bench/tests/muse15_prefill_arm_probe.rs`. It needs at least one
+  INT4 projection. The 5, 6, 8-bit and Q4_1 projections of a mixed-width
+  install (OptiQ) take the same tile ("Steel at the other widths" below).
 - **Both arms** encode RMSNorm and RoPE once per micro-batch. Attention still
   runs row by row through `encode_attention_any`, so the decode kernel choice
   (`TURBOSPARK_ATTN_DECODE_KERNEL`) moves prefill too. On a long prompt that
@@ -2115,6 +2115,30 @@ with the rewrite (M4 Max, AC; time relative to the rewritten form):
 matrices off the Steel arm. Group-32 tensors become Q4_1 blocks, and only when
 every scale and bias is exact in FP16. An older build refuses an install with
 tag 37 or 38 by name.
+
+**Steel at the other widths (2027-01-01).** `gpu::dequant_affine_steel`
+appends one weight loader to the vendored Steel shader and keeps its product
+loop: MLX runs at 5, 6 and 8 bits with group 64 or 128, and Q4_1 blocks. Only
+Muse calls it (`encode_gemm_rows_steel_any`). `encode_gemm_rows` still gives
+Steel to INT4 alone, because no other family has gated these widths. A batch
+under 32 rows keeps the exact kernels.
+
+`crates/gpu/tests/install_width_cost_probe.rs` times every text matrix of a
+real install by stored width. On OptiQ at 64 rows (M4 Max, AC, GPU time):
+
+| width | matrices | exact kernels | Steel |
+|---|---|---|---|
+| 5-bit | 112 | 120.2 ms | 46.3 ms |
+| 6-bit | 58 | 26.1 ms | 11.8 ms |
+| 8-bit | 72 | 48.7 ms | 21.3 ms |
+| Q4_1 | 3 | 80.9 ms | 5.2 ms |
+| 4-bit, already on Steel | 171 | 727.5 ms | 254.1 ms |
+
+The same probe at one row bounds plain decode: the matrices read 16.3 GB per
+token in about 48 ms, and most of them already run near 350 GB/s. A tslab GPU
+trace of the same install charged Q4_1 with 48% of prefill from 22 samples.
+The direct timing above gives about 15% of the matrix time, so do not rank
+kernels from a trace that short.
 
 **Tried or priced, not done:**
 
