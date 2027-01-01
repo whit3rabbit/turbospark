@@ -28,6 +28,7 @@ func report(_ progress: AnimaGenerationProgress) {
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 if arguments == ["--self-test"] {
+    FileHandle.standardError.write(Data("GPU: \(AnimaKernelCheck.gpu)\n".utf8))
     guard AnimaKernelCheck.passes() else { fail("MLX returned a wrong result") }
     print("ok")
     exit(0)
