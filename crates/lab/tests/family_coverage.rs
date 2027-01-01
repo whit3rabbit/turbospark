@@ -36,6 +36,7 @@ fn arch_for(f: ModelFamily) -> ArchConfig {
         ModelFamily::Inkling2Loop => model_io::inkling2_mini(),
         ModelFamily::Gemma2 => model_io::gemma2_2b(),
         ModelFamily::MistralLarge5 => model_io::mistral5_nano_95b_a7b(),
+        ModelFamily::NemotronH => r::tiny_nemotron_h_arch(512),
     };
     a.family = f;
     a

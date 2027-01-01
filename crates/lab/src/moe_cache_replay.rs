@@ -1543,7 +1543,10 @@ mod cmd {
             }
         }
         if arch.hidden_size > 0 && arch.moe_intermediate_size > 0 {
-            let planes = if arch.family == model_io::ModelFamily::MistralLarge5 {
+            let planes = if matches!(
+                arch.family,
+                model_io::ModelFamily::MistralLarge5 | model_io::ModelFamily::NemotronH
+            ) {
                 2u64
             } else {
                 3u64

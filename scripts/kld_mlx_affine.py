@@ -246,6 +246,15 @@ CHECKPOINTS = {
             "~2.5 h for the corpus, despite only 3B of 35B active)"
         ),
     },
+    # Nemotron Labs Cascade 3 30B-A3B (`nemotron_h`). 164 `.scales` counted off
+    # the pinned headers: every matrix, all at (4, 64). Needs an mlx-lm with
+    # the `nemotron_h` model (`docs/NEMOTRON_H_PHASE0.md` names the commit).
+    "nemotron-cascade3-4bit": {
+        "repo": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+        "revision": "4c140920741482913ea9cc9071387fba1395e226",
+        "widths": {(4, 64): 164},
+        "backend_floor_note": "not measured",
+    },
 }
 
 

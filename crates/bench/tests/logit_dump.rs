@@ -116,6 +116,7 @@ fn resolve_target() -> Option<DumpTarget> {
         .or_else(|| plain("TURBOSPARK_QWEN36_INSTALL_DIR"))
         .or_else(|| plain("TURBOSPARK_QWEN38_INSTALL_DIR"))
         .or_else(|| plain("TURBOSPARK_QWEN3MOE_INSTALL_DIR"))
+        .or_else(|| plain("TURBOSPARK_NEMOTRON_H_INSTALL_DIR"))
         // ROADMAP's 1-bit entry, step 5. A plain arm like its three
         // neighbours: this family is ChatML, whose template opens an
         // assistant turn and then says words, so there is no structured

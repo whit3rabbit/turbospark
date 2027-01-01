@@ -136,6 +136,7 @@ impl RealForwardRunner {
             && self.real_qwen.is_none()
             && self.real_qwen4.is_none()
             && self.real_mistral5.is_none()
+            && self.real_nemotron_h.is_none()
             && self.real_inkling2.is_none()
             && self.real_lfm3.is_none()
             && self.real_dflash.is_none()
@@ -188,6 +189,7 @@ impl RealForwardRunner {
             || self.real_gpt_oss.is_some()
             || self.real_flint.is_some()
             || self.real_mistral5.is_some()
+            || self.real_nemotron_h.is_some()
             || self.real_qwen.as_ref().is_some_and(|s| s.dense)
             // The MoE half (`qwenGdnMoe`), through its own driver
             // (`families/qwen/moe_prefill.rs`), on every install that driver
@@ -205,8 +207,8 @@ impl RealForwardRunner {
     }
 
     /// The prefill chunk a caller with no size of its own should use.
-    /// `mistral_large5` reads each routed expert once per chunk, so it wants
-    /// far longer ones than the families whose chunks only batch arithmetic.
+    /// `mistral_large5` and `nemotron_h` read each routed expert once per
+    /// chunk, so they want far longer ones than the families whose chunks only batch arithmetic.
     /// With its driver off the chunk buys nothing and would only coarsen
     /// cancellation, which is polled between chunks. The ANE prefill split
     /// needs long chunks too, so it gets them while it is on and its programs
@@ -215,6 +217,9 @@ impl RealForwardRunner {
         #[cfg(feature = "ane-prefill")]
         if let Some(width) = self.ane_prefill_default_chunk() {
             return width;
+        }
+        if self.real_nemotron_h.is_some() {
+            return crate::families::nemotron_h::DEFAULT_CHUNK_TOKENS;
         }
         match &self.real_mistral5 {
             Some(state) if state.chunked_prefill() => {

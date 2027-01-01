@@ -36,6 +36,8 @@ const CONV: usize = 6144;
 const WIDE: usize = 10304;
 const GROUP: usize = INNER / 8;
 const EPS: f32 = 1e-5;
+/// The flow's own (`families/nemotron_h/state.rs`).
+const Y_SCALE: f32 = 1.0 / 16.0;
 
 fn deterministic(seed: u64, n: usize, scale: f32) -> Vec<f32> {
     let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -181,6 +183,7 @@ impl Mixer {
             (&l.dt_bias.0, 0),
             (&self.state, 0),
             (&self.y, row(INNER)),
+            Y_SCALE,
             rows,
         )
         .expect("state");
@@ -193,7 +196,7 @@ impl Mixer {
             (&self.out, row(INNER)),
             INNER as u32,
             GROUP as u32,
-            EPS,
+            EPS * Y_SCALE * Y_SCALE,
             rows,
         )
         .expect("norm");
@@ -242,7 +245,7 @@ fn the_mixer_matches_the_reference_at_the_published_shape() {
             &l.dt_bias.1,
             DIMS,
         );
-        let y = at(&mixer.y, INNER);
+        let y: Vec<f32> = at(&mixer.y, INNER).iter().map(|v| v / Y_SCALE).collect();
         assert_close(&y, &want, 2e-3, 2e-3, &format!("row {t} y"));
         let got = read_f32_buffer(&mixer.state, DIMS.state_len());
         assert_close(&got, &state, 1e-4, 1e-5, &format!("row {t} state"));

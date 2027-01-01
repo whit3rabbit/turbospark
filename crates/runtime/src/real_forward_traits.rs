@@ -65,6 +65,9 @@ impl LogitProducer for RealForwardRunner {
         if let Some(mistral5) = self.real_mistral5.as_mut() {
             mistral5.reset();
         }
+        if let Some(nemotron_h) = self.real_nemotron_h.as_mut() {
+            nemotron_h.reset();
+        }
         // Inkling 2's 48 slots each carry four conv tails, which a new
         // generation must not inherit.
         if let Some(ink) = self.real_inkling2.as_mut() {
@@ -1098,6 +1101,12 @@ impl RealForwardRunner {
             // `TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0` makes it a token walk.
             return gpu::autorelease_pool(|| {
                 self.prefill_chunk_real_mistral5(tokens, start_position, logits)
+            })
+            .map_err(|e| e.to_string());
+        }
+        if self.real_nemotron_h.is_some() {
+            return gpu::autorelease_pool(|| {
+                self.prefill_chunk_real_nemotron_h(tokens, start_position, logits)
             })
             .map_err(|e| e.to_string());
         }

@@ -3,8 +3,9 @@
 //! group-64 matrices, gateless stacked experts (`mixer.switch_mlp.fc1`/`fc2`),
 //! a raw BF16 router, an F32 selection bias and bare `A_log`/`D`/`dt_bias`.
 //!
-//! Layers are `MEM*E`, so the routed layers are checkpoint layers 1 and 4 and
-//! their blobs are positions 0 and 1. Heads per group (4), groups (2), head
+//! Layers are `MEM*EM`, so the routed layers are checkpoint layers 1 and 4 and
+//! their blobs are positions 0 and 1. The last layer keeps state, so every row
+//! of a chunk that attention or the MoE gets wrong reaches later logits. Heads per group (4), groups (2), head
 //! width (16) and hidden size differ from each other, so a swapped index
 //! reads the wrong element instead of the right one.
 //!
@@ -21,8 +22,8 @@ use crate::synthetic_tensors::{
     assemble_safetensors, bf16_vector, deterministic_row, expert_int4_triple, int4_triple, Tensor,
 };
 
-/// One Mamba-2, MoE, Mamba-2, attention and MoE layer.
-pub const TINY_NEMOTRON_H_PATTERN: &str = "MEM*E";
+/// Every layer kind, with a Mamba-2 layer after the attention and last MoE.
+pub const TINY_NEMOTRON_H_PATTERN: &str = "MEM*EM";
 
 /// A tiny `nemotron_h` config: the published behaviour at fixture shapes.
 pub fn tiny_nemotron_h_arch(vocab_size: i64) -> ArchConfig {
@@ -45,7 +46,7 @@ pub fn tiny_nemotron_h_arch(vocab_size: i64) -> ArchConfig {
     a.top_k_experts = 2;
     a.mamba2.num_heads = 8;
     a.mamba2.head_dim = 16;
-    a.mamba2.state_size = 16;
+    a.mamba2.state_size = 32;
     a.mamba2.num_groups = 2;
     a
 }

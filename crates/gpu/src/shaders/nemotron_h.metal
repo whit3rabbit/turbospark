@@ -66,6 +66,10 @@ kernel void mamba2_conv(
 // threads (32, 4): thread (lane, sub) owns `state_size / 32` states of inner
 // channel `tg.y * 4 + sub`. The FP32 state is read once and written once per
 // dispatch; the token loop runs with it in registers.
+//
+// `y` is stored times `y_scale`, a power of two: the real model's read-out
+// comes within a factor of four of FP16's top (docs/NEMOTRON_H_PHASE0.md). The
+// group norm after it is scale-free once its eps carries the scale squared.
 // ----------------------------------------------------------------------------
 constant constexpr uint kMamba2StatesPerLane = 8;
 
@@ -83,6 +87,7 @@ kernel void mamba2_state_step(
     constant uint&      groups   [[buffer(10)]],
     constant uint&      stride   [[buffer(11)]],
     constant uint&      rows     [[buffer(12)]],
+    constant float&     y_scale  [[buffer(13)]],
     uint2 tg   [[threadgroup_position_in_grid]],
     uint2 tpos [[thread_position_in_threadgroup]]
 ) {
@@ -115,7 +120,7 @@ kernel void mamba2_state_step(
             sum = fma(s[i], float(Cv[i]), sum);
         }
         sum = simd_sum(sum);
-        if (tpos.x == 0) y[t * inner + channel] = half(fma(x, D[h], sum));
+        if (tpos.x == 0) y[t * inner + channel] = half(fma(x, D[h], sum) * y_scale);
     }
     for (uint i = 0; i < per_lane; ++i) mine[i] = s[i];
 }

@@ -124,6 +124,13 @@ pub const fn protocol_parameters(family: ModelFamily) -> ProtocolParameters {
             max_context: 8192,
             max_new: 4096,
         },
+        // `nemotron_h`: the template opens a think block by default, so the
+        // shared 1,024 budget would truncate answers, as on `lfm3`.
+        ModelFamily::NemotronH => ProtocolParameters {
+            family,
+            max_context: 8192,
+            max_new: 4096,
+        },
         // `ace_flash_loop` writes music tokens and cannot be opened as a chat
         // model, so no protocol run reaches this row.
         ModelFamily::AceFlashLoop => ProtocolParameters {

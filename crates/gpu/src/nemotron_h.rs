@@ -139,7 +139,7 @@ pub fn encode_mamba2_conv(
 /// output; `dt` is the dt slice of `[rows, in_proj_rows]` halfs; `a_log`, `d`
 /// and `dt_bias` are FP32 `[num_heads]`; `state` is FP32
 /// `[num_heads, head_dim, state_size]`, advanced in place; `y` receives
-/// `[rows, inner_size]` halfs.
+/// `[rows, inner_size]` halfs, each times `y_scale`.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_mamba2_state_step(
     context: &mut MetalContext,
@@ -152,6 +152,7 @@ pub fn encode_mamba2_state_step(
     dt_bias: (&metal::Buffer, u64),
     state: (&metal::Buffer, u64),
     y: (&metal::Buffer, u64),
+    y_scale: f32,
     rows: u32,
 ) -> Result<(), GpuError> {
     shape.validate()?;
@@ -177,6 +178,7 @@ pub fn encode_mamba2_state_step(
             (u32_bytes(&shape.num_groups), 10),
             (u32_bytes(&shape.in_proj_rows()), 11),
             (u32_bytes(&rows), 12),
+            (f32_bytes(&y_scale), 13),
         ],
         (u64::from(shape.num_heads), u64::from(shape.head_dim / 4), 1),
         (32, 4, 1),

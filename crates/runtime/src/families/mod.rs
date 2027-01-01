@@ -9,6 +9,7 @@ pub(crate) mod lfm3;
 pub(crate) mod llama;
 pub(crate) mod mistral5;
 pub(crate) mod museglimmer;
+pub(crate) mod nemotron_h;
 pub(crate) mod qwen;
 pub(crate) mod qwen4;
 pub(crate) mod spark;

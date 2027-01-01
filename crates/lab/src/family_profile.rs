@@ -101,6 +101,7 @@ const EMBEDDED: &[(&str, &str)] = &[
     ),
     ("moonshine", include_str!("../families/moonshine.json")),
     ("museGlimmer", include_str!("../families/museGlimmer.json")),
+    ("nemotron_h", include_str!("../families/nemotron_h.json")),
     ("omnivoice", include_str!("../families/omnivoice.json")),
     ("qwen2", include_str!("../families/qwen2.json")),
     ("qwen3", include_str!("../families/qwen3.json")),

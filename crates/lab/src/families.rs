@@ -251,6 +251,19 @@ pub fn facts(f: ModelFamily) -> FamilyFacts {
                 "streamed experts only; the MTP head drafts only at a named depth",
             ],
         },
+        NemotronH => FamilyFacts {
+            flow: "nemotron_h",
+            chunked_prefill: Support::Yes,
+            drafters: &[],
+            steel_prefill: false,
+            decode_attention: "barrier",
+            phase_buckets: "moe without a bind bucket",
+            probe_and_standin: false,
+            notes: &[
+                "23 Mamba-2, 23 MoE and 6 attention layers, one mixer each; only the 6 hold a KV cache",
+                "streamed experts only; prefill and decode share one driver and every kernel",
+            ],
+        },
         Inkling2Loop => FamilyFacts {
             flow: "inkling2",
             chunked_prefill: Support::Conditional(

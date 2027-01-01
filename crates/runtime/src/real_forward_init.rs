@@ -134,7 +134,17 @@ pub(crate) fn validate_arch_config(expecting: &ArchConfig) -> Result<(), RealFor
             expecting.family.as_str()
         )));
     }
-    if max_kind > 7 {
+    // Masks 8 and 9 are `nemotron_h`'s Mamba-2 and MoE-only layers: no other
+    // flow has the first, or reads the second as a layer without a mixer.
+    if mask.iter().any(|&k| k == 8 || k == 9)
+        && expecting.family != model_io::ModelFamily::NemotronH
+    {
+        return Err(RealForwardError::Unsupported(format!(
+            "Mamba-2 and MoE-only (mask 8 and 9) layers need the nemotron_h family, not {}",
+            expecting.family.as_str()
+        )));
+    }
+    if max_kind > 9 {
         return Err(RealForwardError::Unsupported(format!(
             "layer mask kind {max_kind} is not a kind this port knows"
         )));
@@ -1349,6 +1359,9 @@ mod tests {
         ModelFamily::MistralLarge5,
         // Refused deliberately: DENSE, no routed experts to map.
         ModelFamily::AceFlashLoop,
+        // Refused deliberately: streamed only for now. Its gateless blobs have
+        // no mapped arm.
+        ModelFamily::NemotronH,
     ];
 
     /// A manifest dimension past its ceiling is refused at open,
@@ -1379,6 +1392,7 @@ mod tests {
             model_io::lfm3_1_7b(),
             model_io::mistral5_nano_95b_a7b(),
             model_io::ace_flash_lm(),
+            model_io::nemotron_h_30b_a3b(),
         ];
         for arch in &baselines {
             for ((name, ceiling), value) in ARCH_DIM_CEILINGS.iter().zip(arch_dims(arch)) {
@@ -1427,7 +1441,11 @@ mod tests {
         );
         refused(&|a| a.mistral5.ffn_layer_kinds[0] = 3, "FFN kind 3");
         refused(&|a| a.full_attention_layer_mask[0] = 2, "not 2");
-        refused(&|a| a.full_attention_layer_mask[0] = 8, "kind 8 is not");
+        refused(
+            &|a| a.full_attention_layer_mask[0] = 8,
+            "need the nemotron_h family",
+        );
+        refused(&|a| a.full_attention_layer_mask[0] = 10, "kind 10 is not");
         refused(&|a| a.mistral5.num_householder = 0, "ml5NumHouseholder");
         refused(
             &|a| a.mistral5.num_residual_streams = 9,
