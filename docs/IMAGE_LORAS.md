@@ -82,6 +82,17 @@ bfloat16, as the app runs, rounding in the base model raises it to 16 to 19%.
 mflux cannot load the mixed 4-bit Qwen-Image build, so its output was not
 compared. Anima's results are in [ANIMA.md](ANIMA.md).
 
+Time and memory, 1024 x 1024, one LoRA, one fresh process per row through the
+packaged app's helper, model load included. One run each, so treat a few seconds
+as noise.
+
+| Run | Total | Peak |
+| --- | --- | --- |
+| Z-Image Turbo | 56.4 s | 13.9 GB |
+| Z-Image Turbo, with a LoRA | 56.3 s | 14.1 GB |
+| Qwen-Image 2.1 Turbo | 77.2 s | 12.1 GB |
+| Qwen-Image 2.1 Turbo, with a LoRA | 81.5 s | 12.3 GB |
+
 ## Checks
 
 - `make swift-test-imagelora`: joined layers, overlaps, sibling layers, and
