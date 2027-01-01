@@ -1,5 +1,16 @@
 import Foundation
 
+/// An imported LoRA to draw with, by its library name.
+public struct ImageLoRA: Codable, Sendable, Hashable {
+    public var name: String
+    public var strength: Float
+
+    public init(name: String, strength: Float = 1) {
+        self.name = name
+        self.strength = strength
+    }
+}
+
 /// One image-generation request. Width and height are pixel dimensions.
 public struct ImageGenerateOptions: Codable, Sendable, Equatable {
     public var prompt: String
@@ -7,19 +18,23 @@ public struct ImageGenerateOptions: Codable, Sendable, Equatable {
     public var width: UInt32
     public var height: UInt32
     public var steps: UInt32
+    /// Only Anima Turbo can use these. Every other session must refuse them.
+    public var loras: [ImageLoRA]
 
     public init(
         prompt: String,
         seed: UInt64,
         width: UInt32 = 1024,
         height: UInt32 = 1024,
-        steps: UInt32 = 9
+        steps: UInt32 = 9,
+        loras: [ImageLoRA] = []
     ) {
         self.prompt = prompt
         self.seed = seed
         self.width = width
         self.height = height
         self.steps = steps
+        self.loras = loras
     }
 }
 

@@ -119,6 +119,7 @@ struct AnimaMLXBenchmark {
         var height = 1024
         var repeats = 1
         var samplerName = AnimaSampler.erSDE
+        var loras: [AnimaLoRA] = []
 
         var iterator = CommandLine.arguments.makeIterator()
         _ = iterator.next()
@@ -159,6 +160,13 @@ struct AnimaMLXBenchmark {
                     fatalError("--repeat requires a positive integer")
                 }
                 repeats = parsed
+            case "--lora":
+                // PATH or PATH:STRENGTH. May be given more than once.
+                guard let value = iterator.next() else { fatalError("--lora requires a path") }
+                let split = value.lastIndex(of: ":")
+                let strength = split.flatMap { Float(value[value.index(after: $0)...]) }
+                let path = strength == nil ? value : String(value[..<split!])
+                loras.append(AnimaLoRA(url: URL(fileURLWithPath: path), strength: strength ?? 1))
             default:
                 positional.append(argument)
             }
@@ -166,7 +174,7 @@ struct AnimaMLXBenchmark {
 
         guard positional.count == 1 || positional.count == 2 else {
             fatalError(
-                "usage: AnimaMLXBenchmark <mlx-model-directory> [output.png] [--steps N] [--prompt TEXT] [--seed N] [--width N] [--height N] [--repeat N] [--sampler er_sde|euler]"
+                "usage: AnimaMLXBenchmark <mlx-model-directory> [output.png] [--steps N] [--prompt TEXT] [--seed N] [--width N] [--height N] [--repeat N] [--sampler er_sde|euler] [--lora PATH[:STRENGTH]]"
             )
         }
 
@@ -177,7 +185,7 @@ struct AnimaMLXBenchmark {
         let pipeline = AnimaPipeline()
         let request = AnimaGenerationRequest(
             prompt: prompt, width: width, height: height, steps: steps, seed: seed,
-            sampler: samplerName, model: model)
+            sampler: samplerName, model: model, loras: loras)
         let sampler = StagePeakSampler()
         sampler.start()
         // Image 1 includes the load. The rest show the warm cost an app

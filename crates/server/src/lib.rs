@@ -186,7 +186,9 @@ pub use encoder_model::RealEncoderModel;
 pub use guardrails::GuardrailConfig;
 /// Shared application state for request handling.
 pub use handler::AppState;
-pub use images::{ImageError, ImageGenerateRequest, ImageProvider, MAX_IMAGE_PROMPT_BYTES};
+pub use images::{
+    ImageError, ImageGenerateRequest, ImageLora, ImageProvider, MAX_IMAGE_PROMPT_BYTES,
+};
 /// Trait and canned test backend for chat generation.
 pub use model::{ChatModel, ScriptedChatModel};
 pub use queue::{GenerationPermit, GenerationQueue, QueueFull, QueueTicket, DEFAULT_MAX_QUEUED};

@@ -21,6 +21,10 @@ when this file gets updated relative to the version bump and the tag.
 - `turbospark image` draws with Anima Turbo through a helper in the macOS app.
   The app must be installed. `turbospark pull` keeps the weights it needs, and
   the app can use the same install.
+- LoRAs for Anima Turbo, up to 8 at once, each with its own strength. Add them
+  from the LoRA menu on the Images page, pass `turbospark image --lora
+  PATH[:STRENGTH]`, or name them in the image API's `loras`. Changing one needs
+  no model reload, and the PNG records which were used. See `docs/ANIMA.md`.
 - The macOS app describes each music, voice cloning and voice design model and
   each ACE-Step variant: what sets it apart, its limits, and the month its
   makers released it. The text is on the Music, Voice Cloning and Voice Design

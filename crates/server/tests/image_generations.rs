@@ -213,3 +213,54 @@ async fn image_route_bounds_prompt_and_body_size() {
     // Only the in-limit request reached the provider.
     assert_eq!(fake.calls.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn image_route_passes_loras_by_name_and_refuses_bad_ones() {
+    let fake = Arc::new(FakeImages::default());
+    let base = spawn(Some(Arc::clone(&fake))).await;
+    let client = reqwest::Client::new();
+    let post = |loras: serde_json::Value| {
+        client
+            .post(format!("{base}/v1/images/generations"))
+            .bearer_auth("secret")
+            .json(&serde_json::json!({
+                "model":"z-test", "prompt":"a fox", "n":2, "loras":loras
+            }))
+            .send()
+    };
+    let good = post(serde_json::json!([{"name":"Flat Style","strength":0.6}, {"name":"Boost"}]))
+        .await
+        .unwrap();
+    assert_eq!(good.status(), 200);
+    {
+        let calls = fake.calls.lock().unwrap();
+        // Every image of the request gets them, and strength defaults to 1.
+        assert_eq!(calls.len(), 2);
+        for call in calls.iter() {
+            let sent: Vec<_> = call.loras.iter().map(|l| (&*l.name, l.strength)).collect();
+            assert_eq!(sent, [("Flat Style", 0.6), ("Boost", 1.0)]);
+        }
+    }
+
+    let nine: Vec<_> = (0..9)
+        .map(|i| serde_json::json!({"name": format!("l{i}")}))
+        .collect();
+    for bad in [
+        serde_json::json!([{"name":"../secret"}]),
+        serde_json::json!([{"name":"a\\b"}]),
+        serde_json::json!([{"name":"  "}]),
+        serde_json::json!([{"name":"x".repeat(256)}]),
+        serde_json::json!([{"name":"Boost","strength":4.5}]),
+        serde_json::json!([{"name":"Boost","strength":-4.5}]),
+        serde_json::json!([{"name":"Boost","path":"/tmp/x.safetensors"}]),
+        serde_json::Value::from(nine),
+    ] {
+        let response = post(bad.clone()).await.unwrap();
+        assert_eq!(response.status(), 400, "{bad}");
+    }
+    assert_eq!(
+        fake.calls.lock().unwrap().len(),
+        2,
+        "a bad request was queued"
+    );
+}

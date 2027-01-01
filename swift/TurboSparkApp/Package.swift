@@ -218,6 +218,7 @@ let package = Package(
                 "ComputerUseKit",
                 "DOMSnapshotFixtures",
                 .product(name: "TurboSpark", package: "TurboSpark"),
+                .product(name: "Anima", package: "anima"),
                 .product(name: "VoiceIsolatorMLX", package: "voiceisolatormlx"),
                 .product(name: "SQLCipher", package: "SQLCipher.swift"),
                 .product(name: "Syntext", package: "syntext"),

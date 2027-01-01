@@ -11,7 +11,8 @@ enum ImageGenerationSequence {
         (0..<min(max(count, 1), maxCount)).map { offset in
             ImageGenerateOptions(
                 prompt: options.prompt, seed: options.seed &+ UInt64(offset),
-                width: options.width, height: options.height, steps: options.steps)
+                width: options.width, height: options.height, steps: options.steps,
+                loras: options.loras)
         }
     }
 

@@ -27,6 +27,11 @@ serially. `size` is `WIDTHxHEIGHT`, with each side 512 through 1024 in
 multiples of 16 and total area at most 1024 by 1024. The Qwen-Image model
 needs each side to be a multiple of 32 and rejects other sizes. Optional `seed` is a
 TurboSpark extension; the resolved first seed is in `x-turbospark-seed`.
+With Anima Turbo attached, optional `loras` draws with up to 8 LoRAs that were
+added in the app, for example `"loras":[{"name":"my-style","strength":0.6}]`.
+The name is the one the app shows. Strength is -4 to 4 and defaults to 1. A path
+or a bad value is a 400. An unknown name, or an attached model that takes no
+LoRAs, is a 500 with the reason. This is a TurboSpark extension.
 Streaming, edits, URL output, and other OpenAI Images options are outside
 this prompt-to-PNG subset and rejected. Image output is omitted from text
 traffic previews.

@@ -168,6 +168,16 @@ components:
         seed:
           type: integer
           description: Deterministic seed for generation.
+        loras:
+          type: array
+          maxItems: 8
+          description: LoRAs to draw with, by the name they have in the TurboSpark app. Anima Turbo only.
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string, description: 'An imported name, never a path' }
+              strength: { type: number, minimum: -4, maximum: 4, default: 1 }
         response_format:
           type: string
           enum: [b64_json]
