@@ -643,6 +643,9 @@ same archive with different symbol visibility:
 - `make swift-test-anima`: `swift/TurboSparkApp/Vendor/Anima` tests. The parity
   gate skips unless `ANIMA_TEST_MODEL` and `ANIMA_TEST_REFERENCE` are set
   (`docs/ANIMA_PHASE0.md`).
+- `make swift-test-zimage` and `make swift-test-imagelora`: the same for
+  `Vendor/ZImage` and `Vendor/ImageLoRA`. The LoRA parity gates skip unless
+  `IMAGE_LORA_TEST_FILES` is set (`docs/IMAGE_LORAS.md`).
 
 Run `swift-test-app` after, not interleaved with, `swift-test`.
 
