@@ -41,6 +41,9 @@ struct ImageComposerView: View {
 
                 enhanceStatus
                 controlRow
+                if model.imageModelTakesLoRAs && !model.imageLoRAs.isEmpty {
+                    ImageLoRARows(model: model)
+                }
             }
             .tsAnimation(TSMotion.pane, value: enhancer.phase)
 
@@ -111,6 +114,11 @@ struct ImageComposerView: View {
 
         ImageStyleMenu(model: model)
             .appMenuAction(size: .small)
+
+        if model.imageModelTakesLoRAs {
+            ImageLoRAMenu(model: model)
+                .appMenuAction(size: .small)
+        }
 
         enhanceButton
     }

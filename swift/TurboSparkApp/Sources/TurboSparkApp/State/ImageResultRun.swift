@@ -16,7 +16,8 @@ enum ImageVariation {
     static func options(from request: AppImageRequest, random: () -> UInt64) -> ImageGenerateOptions {
         ImageGenerateOptions(
             prompt: request.prompt, seed: seed(replacing: request.seed, random: random),
-            width: request.width, height: request.height, steps: request.steps)
+            width: request.width, height: request.height, steps: request.steps,
+            loras: request.loras ?? [])
     }
 }
 
@@ -24,7 +25,7 @@ enum ImageVariation {
 ///
 /// Artifacts carry no batch id (adding one would change the saved chat
 /// format), so a run is recognized from what `ImageGenerationSequence`
-/// writes: same chat, prompt, size and steps, seeds that step by one, and
+/// writes: same chat, prompt, size, steps and LoRAs, seeds that step by one, and
 /// saves close together. Anything that does not fit returns nil rather
 /// than guessing, so the row only appears for a real batch.
 enum ImageResultRun {
@@ -47,6 +48,7 @@ enum ImageResultRun {
                   request.width == newestRequest.width,
                   request.height == newestRequest.height,
                   request.steps == newestRequest.steps,
+                  request.loras == newestRequest.loras,
                   request.seed &+ 1 == previousRequest.seed,
                   candidate.createdAt <= previous.createdAt,
                   previous.createdAt.timeIntervalSince(candidate.createdAt) <= maxGap

@@ -44,6 +44,9 @@ Options:
     --height PIXELS           output height (512..=1024, multiple of 16)
     --steps N                 only the model's own count is supported: 9 for
                               Z-Image Turbo, 8 for Anima Turbo (the default)
+    --lora PATH[:STRENGTH]    draw with a LoRA, a .safetensors file made for
+                              Anima (Anima Turbo only; strength 1 when omitted;
+                              repeat it for up to 8)
     --backend native|reference
                               native Metal (default), or explicit CPU reference
                               (reference backend supports 1024x1024 only)
@@ -139,6 +142,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
     let mut height = IMAGE_HEIGHT;
     let mut steps = None;
     let mut backend_name = "native".to_string();
+    let mut loras = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let flag = args[index].as_str();
@@ -157,6 +161,7 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             "--height" => height = parse_u32("--height", &value(&mut index)?)?,
             "--steps" => steps = Some(parse_u32("--steps", &value(&mut index)?)?),
             "--backend" => backend_name = value(&mut index)?,
+            "--lora" => loras.push(image_mlx::Lora::parse(&value(&mut index)?)?),
             other => return Err(format!("unknown option {other}")),
         }
         index += 1;
@@ -183,11 +188,23 @@ fn run_generate(args: &[String]) -> Result<(), String> {
             ))
         }
     };
+    image_mlx::Lora::check_count(&loras)?;
     let seed = seed.unwrap_or_else(random_seed);
     if backend_name == "native" {
         if let Some(model) = image_mlx::MlxModel::find(&model_arg) {
-            return run_mlx(&model, &prompt, &output, (width, height), steps, seed);
+            let drawing = image_mlx::Drawing {
+                prompt: &prompt,
+                size: (width, height),
+                seed,
+                loras: &loras,
+            };
+            return run_mlx(&model, &drawing, &output, steps);
         }
+    }
+    if !loras.is_empty() {
+        return Err(format!(
+            "--lora works only with Anima Turbo, not {model_arg}"
+        ));
     }
     let steps = steps.unwrap_or(IMAGE_STEPS);
     // Validate the user-controlled envelope before resolving the model. A
@@ -326,13 +343,12 @@ fn run_generate(args: &[String]) -> Result<(), String> {
 /// The `generate` path for a model the MLX helper draws.
 fn run_mlx(
     model: &image_mlx::MlxModel,
-    prompt: &str,
+    drawing: &image_mlx::Drawing,
     output: &Path,
-    (width, height): (u32, u32),
     steps: Option<u32>,
-    seed: u64,
 ) -> Result<(), String> {
-    if prompt.trim().is_empty() {
+    let (width, height) = drawing.size;
+    if drawing.prompt.trim().is_empty() {
         return Err("image request prompt cannot be empty".to_string());
     }
     if !image::is_supported_image_dimensions(width, height) {
@@ -359,14 +375,9 @@ fn run_mlx(
         out_path::parent(output).join(format!(".turbospark-mlx-{}.png", std::process::id()));
     let progress_bar = ImageProgressBar::new();
     let result = model
-        .generate(
-            prompt,
-            (width, height),
-            seed,
-            &drawn,
-            &INTERRUPTED,
-            |progress| progress_bar.update(progress),
-        )
+        .generate(drawing, &drawn, &INTERRUPTED, |progress| {
+            progress_bar.update(progress)
+        })
         .and_then(|()| fs::read(&drawn).map_err(|e| format!("the MLX helper wrote no image: {e}")))
         .and_then(|png| write_new_file(output, &png));
     let _ = fs::remove_file(&drawn);

@@ -134,6 +134,7 @@ final class MLXImageGenerationSession: ImageGenerationSession, @unchecked Sendab
             let token = UUID()
             let task = Task.detached(priority: .userInitiated) {
                 do {
+                    try ImageLoRAError.refuseLoRAs(in: options)
                     // Hold the native permit through producer completion, including
                     // cancellation drain, so served audio/text cannot overlap MLX.
                     var permit: NativeHeavyWorkPermit?

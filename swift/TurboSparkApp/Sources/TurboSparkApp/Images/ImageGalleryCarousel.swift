@@ -58,6 +58,16 @@ struct ImageGalleryCarousel: View {
                         Text(verbatim: String(request.seed)).textSelection(.enabled)
                     }
                     .themedFont(.tiny).foregroundStyle(.appSecondary)
+                    if let loras = request.loras {
+                        HStack {
+                            Text("LoRA", bundle: .module)
+                            Text(verbatim: loras
+                                .map { "\($0.name) \(ImageLoRARows.label($0.strength))" }
+                                .joined(separator: ", "))
+                                .textSelection(.enabled)
+                        }
+                        .themedFont(.tiny).foregroundStyle(.appSecondary)
+                    }
                 }
                 HStack(spacing: 20) {
                     AppIconButton("chevron.left", label: Text("Previous", bundle: .module)) {

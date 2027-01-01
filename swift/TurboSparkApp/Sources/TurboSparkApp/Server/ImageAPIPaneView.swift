@@ -5,6 +5,7 @@ import TurboSpark
 @MainActor
 struct ImageAPIPaneView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var shelf = ImageLoRAShelf.shared
     @State private var selectedAlias = ""
     @State private var prompt = "A red fox in a snowy forest, watercolor illustration"
     @State private var size = "1024x1024"
@@ -26,10 +27,14 @@ struct ImageAPIPaneView: View {
     }
 
     private var exampleBody: String {
-        let value: [String: Any] = [
+        var value: [String: Any] = [
             "model": model.serverImageAttachedModel?.alias ?? "<attach an image model>",
             "prompt": "a red fox in a snowy forest", "size": "1024x1024", "n": 1
         ]
+        // The names a client may send are only known here, so show a real one.
+        if model.serverImageAttachedModel?.family == "anima-turbo", let lora = shelf.entries.first {
+            value["loras"] = [["name": lora.name, "strength": 1]]
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
         else { return "" }
         return String(decoding: data, as: UTF8.self)
@@ -41,6 +46,7 @@ struct ImageAPIPaneView: View {
             servingPanel
             testPanel
         }
+        .onAppear { shelf.reload() }
         .onAppear { if selectedAlias.isEmpty { selectedAlias = supported.first?.alias ?? "" } }
         .onChange(of: supported) { _, items in
             if !items.contains(where: { $0.alias == selectedAlias }) { selectedAlias = items.first?.alias ?? "" }

@@ -250,6 +250,40 @@ fn an_app_only_family_is_refused_by_name() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A LoRA must never be dropped without a word, so a model that cannot use
+/// one refuses it.
+#[test]
+fn a_lora_is_refused_for_other_models() {
+    let root = std::env::temp_dir().join(format!("image-cli-lora-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let lora = root.join("flat.safetensors");
+    std::fs::write(&lora, b"x").unwrap();
+    for backend in ["native", "reference"] {
+        let (code, _, stderr) = run(&[
+            "generate",
+            "--model",
+            "/nonexistent/z.gturbo",
+            "--prompt",
+            "a cat",
+            "--output",
+            root.join("out.png").to_str().unwrap(),
+            "--backend",
+            backend,
+            "--lora",
+            lora.to_str().unwrap(),
+        ]);
+        assert_eq!(code, 1);
+        #[cfg(target_os = "macos")]
+        assert!(stderr.contains("only with Anima Turbo"), "{stderr}");
+        #[cfg(not(target_os = "macos"))]
+        assert!(
+            stderr.contains("Anima Turbo") || backend == "native",
+            "{stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// `generate` hands an MLX-only model to the helper: its source folder and
 /// the model's own step count go in, and the PNG lands at the output path.
 #[cfg(target_os = "macos")]
@@ -317,6 +351,42 @@ fn an_mlx_only_model_is_drawn_by_the_helper() {
         source.display()
     );
     assert!(args.starts_with(&expected), "{args}");
+
+    // LoRAs reach the helper strength first. A colon in a file name is part of
+    // the name, and a bad value never starts the helper.
+    std::fs::remove_file(&output).unwrap();
+    let plain = root.join("flat.safetensors");
+    let colon = root.join("a:2");
+    std::fs::write(&plain, b"x").unwrap();
+    std::fs::write(&colon, b"x").unwrap();
+    let plain_half = format!("{}:0.5", plain.display());
+    let (code, stderr) = generate(&["--lora", &plain_half, "--lora", colon.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let args = std::fs::read_to_string(root.join("args")).unwrap();
+    let expected = format!(
+        "--lora 0.5:{} --lora 1:{} --family",
+        plain.display(),
+        colon.display()
+    );
+    assert!(args.starts_with(&expected), "{args}");
+    std::fs::remove_file(&output).unwrap();
+    std::fs::remove_file(root.join("args")).unwrap();
+    for (value, message) in [
+        (format!("{}:9", plain.display()), "between -4 and 4"),
+        (format!("{}:nan", plain.display()), "between -4 and 4"),
+        (format!("{}:strong", plain.display()), "not a number"),
+        (format!("{}.missing", plain.display()), "no LoRA file"),
+    ] {
+        let (code, stderr) = generate(&["--lora", &value]);
+        assert_eq!(code, Some(1));
+        assert!(stderr.contains(message), "{value}: {stderr}");
+    }
+    let nine = [["--lora", plain.to_str().unwrap()]; 9].concat();
+    let (code, stderr) = generate(&nine);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("at most 8"), "{stderr}");
+    assert!(!root.join("args").exists(), "the helper ran on a bad LoRA");
+    std::fs::write(&output, b"png").unwrap();
 
     // A helper that fails is an error, its output is shown, and nothing stays.
     std::fs::remove_file(&output).unwrap();

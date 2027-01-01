@@ -207,6 +207,7 @@ mod tests {
             width: 512,
             height: 512,
             seed: 7,
+            loras: Vec::new(),
         }
     }
 

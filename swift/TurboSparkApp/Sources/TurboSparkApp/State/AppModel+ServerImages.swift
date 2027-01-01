@@ -118,7 +118,8 @@ extension AppModel {
             let options = ImageGenerateOptions(
                 prompt: request.prompt, seed: request.seed,
                 width: request.width, height: request.height,
-                steps: model.schedulerSteps)
+                steps: model.schedulerSteps,
+                loras: request.loras ?? [])
             let png = try await withTaskCancellationHandler {
                 var output: Data?
                 for try await event in session.generate(options) {

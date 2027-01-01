@@ -32,7 +32,30 @@ pub struct ImageGenerateRequest {
     pub width: u32,
     pub height: u32,
     pub seed: u64,
+    /// Empty for a plain image. The host looks the names up.
+    #[serde(default)]
+    pub loras: Vec<ImageLora>,
 }
+
+/// A LoRA the host has imported, by name. Never a path: a client must not be
+/// able to make the host open a file of its choosing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageLora {
+    pub name: String,
+    #[serde(default = "full_strength")]
+    pub strength: f32,
+}
+
+fn full_strength() -> f32 {
+    1.0
+}
+
+/// The engine's own limits (`AnimaLoRA` in the app), checked here so a bad
+/// request is a 400 and never reaches the queue.
+const MAX_IMAGE_LORAS: usize = 8;
+const MAX_LORA_STRENGTH: f32 = 4.0;
+const MAX_LORA_NAME_BYTES: usize = 255;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageError {
@@ -61,6 +84,8 @@ struct ImageCreateRequest {
     response_format: Option<String>,
     output_format: Option<String>,
     quality: Option<String>,
+    #[serde(default)]
+    loras: Vec<ImageLora>,
 }
 
 fn error(status: StatusCode, message: impl Into<String>, param: Option<&str>) -> Response {
@@ -93,6 +118,27 @@ fn size(raw: Option<&str>) -> Result<(u32, u32), &'static str> {
         return Err("unsupported image size");
     }
     Ok((width, height))
+}
+
+fn check_loras(loras: &[ImageLora]) -> Result<(), String> {
+    if loras.len() > MAX_IMAGE_LORAS {
+        return Err(format!("at most {MAX_IMAGE_LORAS} loras can be used"));
+    }
+    for lora in loras {
+        if lora.name.trim().is_empty()
+            || lora.name.len() > MAX_LORA_NAME_BYTES
+            || lora.name.contains(['/', '\\', '\0'])
+        {
+            return Err("loras takes the names of imported LoRAs, not paths".to_string());
+        }
+        // Written so that NaN fails too.
+        if !(-MAX_LORA_STRENGTH..=MAX_LORA_STRENGTH).contains(&lora.strength) {
+            return Err(format!(
+                "lora strength must be between -{MAX_LORA_STRENGTH} and {MAX_LORA_STRENGTH}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub async fn edits_unsupported() -> Response {
@@ -195,6 +241,9 @@ pub async fn generations(
             Some("quality"),
         );
     }
+    if let Err(message) = check_loras(&input.loras) {
+        return error(StatusCode::BAD_REQUEST, message, Some("loras"));
+    }
     let created = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -209,6 +258,7 @@ pub async fn generations(
             width,
             height,
             seed: seed.wrapping_add(u64::from(index)),
+            loras: input.loras.clone(),
         };
         match provider.generate(request).await {
             Ok(png) if png.starts_with(b"\x89PNG\r\n\x1a\n") => data.push(serde_json::json!({
