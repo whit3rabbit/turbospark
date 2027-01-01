@@ -91,6 +91,20 @@ Latent MoE, dense (`-`) layers, more than one router group, biases, a custom
 speculation and the MTP head, `--kv-bits`, steering, and rewinding a prompt
 (the recurrent state has no snapshot).
 
+Two things the gates do not cover:
+
+- **Chunked prefill memory.** The oracle reads its prompts as a walk. Through
+  the CLI at 16 slots and a 16,384 window, a 680-token prompt peaked at 2,523
+  MiB and a 12,575-token one at 2,577. Automatic settings take more: the app
+  opened a window of 1,009,664 tokens, because this family's KV is small, and
+  reached 14 GB with its automatic slots.
+- **Tool calls with thinking off.** Two requests against 1, 13 and 37 tools (394
+  to 6,428 tokens), greedy, each with thinking off and on. With it on, all six
+  called the right tool. With it off, both one-tool requests answered in text and
+  invented the result; the other four called it, so prompt length is not the
+  cause. In the app, in a project that offers `Bash`, one request with thinking
+  off also answered in text.
+
 ## Real-model gates, GGUF Q4_K_M
 
 `bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF` @
@@ -103,6 +117,8 @@ pull`.
 | KL, 574-row corpus | mean 0.00130, top-1 99.1%. llama.cpp against itself, cached and batched: 0.00281, 97.4% |
 | KL, 2,086-token code prompt and 48 tokens | mean 0.0181, top-1 96.8%. Floor: 0.0210, 96.3% |
 | Chunked prefill against the token walk | bit-identical at 575 tokens, chunks of 1,024 and 333, 8 and 16 slots |
+| Quality gate, two processes | perplexity 6.6347, identical digests, 8 slots equal 16 |
+| Chats and server | a greedy and a sampled chat read well; one tool call and its result turn |
 
 No real file with Q4_0, Q4_1, Q5_1 or IQ4_NL experts has been run. Those have
 kernel parity tests only.

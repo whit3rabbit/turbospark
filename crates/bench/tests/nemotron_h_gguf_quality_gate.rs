@@ -6,7 +6,17 @@
 //!     cargo test -p turbospark-bench --test nemotron_h_gguf_quality_gate --release -- --ignored --nocapture
 mod quality_common;
 
-const BASELINES: &[quality_common::ChipQuality] = &[];
+const BASELINES: &[quality_common::ChipQuality] = &[
+    // Two fresh processes agreed on every value, and the constrained (8 slot)
+    // digest equals the greedy one.
+    quality_common::ChipQuality {
+        brand_substr: "Apple M4 Max",
+        perplexity: 6.6347,
+        greedy_digest: "d7e5386c6593d04c4d9503b2b726f859b73902fc0ef481ba7cdadb187b9bb44c",
+        sampled_digest: "ba1f5c4860386dc31a35f36bbd213f173f3b397ff4a70c6b7d9f4677a8139dc0",
+        source: "this port, 2027-01-01, Apple M4 Max, 8192 context, 16 slots",
+    },
+];
 
 #[test]
 #[ignore = "needs the pinned Cascade 3 Q4_K_M install via TURBOSPARK_NEMOTRON_H_GGUF_INSTALL_DIR"]
