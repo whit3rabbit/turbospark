@@ -32,6 +32,7 @@ This target is the Swift wrapper over the C ABI in `CTurboSpark`. It turns the e
 - `TurboSparkEmbedding`, `EmbeddingCatalog`, `EmbeddingProfile`, `EmbeddingProbe`, `runPinnedInstall` ([Embedding.swift:TurboSparkEmbedding]) - embedding encode, rank, catalog and pinned install.
 - `TurboSparkOcr`, `OcrCatalog`, `OcrProfile`, `OcrReadResult` ([Ocr.swift:TurboSparkOcr]) - document OCR session and pinned installs.
 - `TurboSparkImageSession`, `ImageGenerateOptions`, `ImageLoRA`, `ImageGenerationEvent`, `GeneratedImageMetadata` ([TurboSparkImageSession.swift:TurboSparkImageSession], [ImageGenerationTypes.swift:ImageGenerateOptions]) - native image generation with PNG copied out of Rust memory.
+- `TurboSparkMLXImageSession` ([MLXImageSession.swift:TurboSparkMLXImageSession]) - draws Anima Turbo, with LoRA files, in the `turbospark-image-mlx` helper process.
 - `GGUFQuantizer` ([GGUFQuantizer.swift:GGUFQuantizer]) - float-GGUF to quantized-GGUF runs under a per-tensor recipe: `quantize` event stream, `cancel`, `supportedTypes`, `recipe(fromGGUF:)`, `checkUpdates`.
 - `TurboSparkTokenizer` ([TurboSparkTokenizer.swift:TurboSparkTokenizer]) - tokenizer opened without a session.
 - `TurboSparkDaemon`, `TurboSparkDaemonStatus`, `TurboSparkAgent` ([Daemon.swift:TurboSparkDaemon]) - background server control and agent launch command builders.

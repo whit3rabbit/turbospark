@@ -9,7 +9,7 @@ The `turbospark-image-mlx` helper: draws one image with a vendored Swift + MLX p
 - stdout: `progress <stage> <completed> <total>`, stage one of `load`, `text_encoder`, `transformer`, `vae_decoder`, `png_encode`. stderr: errors, with exit status 1.
 
 ## Invariants
-- The caller is `crates/cli/src/image_mlx.rs`. Change the options or the lines in both.
+- The callers are `crates/cli/src/image_mlx.rs` and `swift/TurboSpark/Sources/TurboSpark/MLXImageSession.swift`. Change the options or the lines in all three.
 - `mlx.metallib` beside the helper is a link to the app's own MLX kernels. The OpenKind daemon uses another MLX version and keeps its own in `Helpers/openkind`, so the helper must not move there.
 
 ## Side Effects

@@ -36,7 +36,7 @@ Keep all docs and configuration ASCII (no emojis, no em dashes).
 | Variable | Scope | Description | Default |
 | --- | --- | --- | --- |
 | `TURBOSPARK_HOME` | App model store | Override directory for installed models inspected or loaded by `TurboSparkApp`. | `~/.turbospark` |
-| `TURBOSPARK_IMAGE_MLX_BIN` | `turbospark-image` (`cli`) | Path of the `turbospark-image-mlx` helper to run for models only MLX can draw, in place of the one in the macOS app. For development. | unset (the app this command belongs to, then `/Applications/TurboSpark.app`) |
+| `TURBOSPARK_IMAGE_MLX_BIN` | `turbospark-image` (`cli`), `TurboSparkMLXImageSession` (Swift) | Path of the `turbospark-image-mlx` helper to run for models only MLX can draw, in place of the one in the macOS app. For development. | unset (the app this command belongs to, then `/Applications/TurboSpark.app`) |
 | `TURBOSPARK_STATE_DIR` | App data store | Custom directory override for application state (chat history, projects, settings). Used by tests to sandbox state storage without affecting user data. | `~/Library/Application Support/TurboSparkApp` (app), temporary directory (tests) |
 | `TURBOSPARK_HOOK_EVENT` | Subprocess hooks | Exported to hook scripts indicating the lifecycle event being triggered (e.g. `tool_call_start`). | set by app runner |
 | `TURBOSPARK_SESSION_ID` | Subprocess hooks | Exported to hook scripts containing the UUID of the active conversation session. | set by app runner |

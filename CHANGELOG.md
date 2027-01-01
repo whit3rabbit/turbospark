@@ -25,6 +25,8 @@ when this file gets updated relative to the version bump and the tag.
   from the LoRA menu on the Images page, pass `turbospark image --lora
   PATH[:STRENGTH]`, or name them in the image API's `loras`. Changing one needs
   no model reload, and the PNG records which were used. See `docs/ANIMA.md`.
+- Swift bindings: `TurboSparkMLXImageSession` draws with Anima Turbo and LoRA
+  files through the helper in the macOS app.
 - The macOS app describes each music, voice cloning and voice design model and
   each ACE-Step variant: what sets it apart, its limits, and the month its
   makers released it. The text is on the Music, Voice Cloning and Voice Design
