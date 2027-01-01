@@ -1,0 +1,287 @@
+import Foundation
+import MLX
+
+/// One LoRA to draw with. Strength 0 is the same as leaving it out.
+public struct AnimaLoRA: Sendable, Hashable {
+  public static let strengthRange: ClosedRange<Float> = -4...4
+  public static let maximumCount = 8
+
+  public var url: URL
+  public var strength: Float
+
+  public init(url: URL, strength: Float = 1) {
+    self.url = url
+    self.strength = strength
+  }
+}
+
+public enum AnimaLoRAError: Error, Sendable, Equatable, LocalizedError {
+  case unreadable(file: String, reason: String)
+  case wrongModel(file: String, reason: String)
+  case unsupported(file: String, reason: String)
+  case invalidStrength(Float)
+  case tooMany(Int)
+
+  public var errorDescription: String? {
+    switch self {
+    case .unreadable(let file, let reason):
+      return "\(file) is not a usable LoRA file: \(reason)."
+    case .wrongModel(let file, let reason):
+      return "\(file) was made for another model, not Anima: \(reason)."
+    case .unsupported(let file, let reason):
+      return "\(file) cannot be used: \(reason)."
+    case .invalidStrength(let value):
+      let range = AnimaLoRA.strengthRange
+      return "LoRA strength \(value) is outside \(range.lowerBound) to \(range.upperBound)."
+    case .tooMany(let count):
+      return "\(count) LoRAs were given. At most \(AnimaLoRA.maximumCount) can be used at once."
+    }
+  }
+}
+
+/// What a LoRA file holds, read from its header alone. Needs no model, so a
+/// file can be checked when it is imported.
+public struct AnimaLoRASummary: Sendable, Equatable {
+  public let layerCount: Int
+  /// Smallest and largest rank in the file.
+  public let ranks: ClosedRange<Int>
+  public let changesTextAdapter: Bool
+  /// Free text that the training tool wrote. Show it, never act on it.
+  public let metadata: [String: String]
+}
+
+/// Reads a LoRA from a safetensors file.
+///
+/// The file comes from a stranger, so nothing in it is trusted. The header is
+/// checked here, in Swift, and the tensors are copied through the same open
+/// file. MLX's own loader never sees the file, and a file replaced between
+/// the check and the read cannot slip through.
+struct AnimaLoRAFile {
+  static let maximumFileBytes = 2 << 30
+  static let maximumHeaderBytes = 16 << 20
+  static let maximumRank = 1024
+
+  /// One changed layer: `up * (down * x) * scale`.
+  struct Layer {
+    let down: MLXArray
+    let up: MLXArray
+    let scale: Float
+  }
+
+  private struct Entry {
+    let dtype: DType
+    let shape: [Int]
+    let range: Range<Int>
+  }
+
+  private struct Plan {
+    let target: AnimaLoRATargets.Target
+    let down: Entry
+    let up: Entry
+    let alpha: Entry?
+    var rank: Int { down.shape[0] }
+  }
+
+  let summary: AnimaLoRASummary
+  private let name: String
+  private let handle: FileHandle
+  private let dataStart: Int
+  private let plans: [Plan]
+  /// `lora_alpha` from PEFT metadata, for files without alpha tensors.
+  private let fileAlpha: Float?
+
+  init(url: URL) throws {
+    let name = url.lastPathComponent
+    self.name = name
+    func unreadable(_ reason: String) -> AnimaLoRAError { .unreadable(file: name, reason: reason) }
+
+    guard url.pathExtension.lowercased() == "safetensors" else {
+      throw AnimaLoRAError.unsupported(file: name, reason: "only .safetensors files are accepted")
+    }
+    // Checked before opening: opening a pipe would wait for a writer.
+    let resolved = url.resolvingSymlinksInPath()
+    let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey])
+    guard values?.isRegularFile == true, let handle = try? FileHandle(forReadingFrom: resolved)
+    else { throw unreadable("it cannot be opened") }
+    self.handle = handle
+
+    let size = Int(try handle.seekToEnd())
+    guard size <= Self.maximumFileBytes else { throw unreadable("it is larger than 2 GiB") }
+    try handle.seek(toOffset: 0)
+    guard let prefix = try handle.read(upToCount: 8), prefix.count == 8 else {
+      throw unreadable("it is too short")
+    }
+    let declared = prefix.reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+    guard declared > 1, declared <= UInt64(Self.maximumHeaderBytes), Int(declared) <= size - 8
+    else { throw unreadable("its header length is not valid") }
+    let headerLength = Int(declared)
+    guard let header = try handle.read(upToCount: headerLength), header.count == headerLength,
+      let json = try? JSONSerialization.jsonObject(with: header) as? [String: Any]
+    else { throw unreadable("its header is not valid") }
+    dataStart = 8 + headerLength
+
+    let metadata = json["__metadata__"] as? [String: String] ?? [:]
+    var entries: [String: Entry] = [:]
+    for (key, value) in json where key != "__metadata__" {
+      guard let entry = Self.entry(value, dataBytes: size - dataStart) else {
+        throw unreadable("the entry for \(Self.quoted(key)) is not valid")
+      }
+      entries[key] = entry
+    }
+    // Overlapping ranges are legal to read, but no real file has them.
+    var end = 0
+    for range in entries.values.map(\.range).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      guard range.lowerBound >= end else { throw unreadable("its tensors overlap") }
+      end = range.upperBound
+    }
+
+    fileAlpha = try Self.peftAlpha(metadata, file: name)
+    plans = try Self.plan(entries, file: name)
+    let ranks = plans.map(\.rank)
+    summary = AnimaLoRASummary(
+      layerCount: plans.count, ranks: ranks.min()!...ranks.max()!,
+      changesTextAdapter: plans.contains { $0.target.component == .adapter }, metadata: metadata)
+  }
+
+  private static func entry(_ value: Any, dataBytes: Int) -> Entry? {
+    guard let fields = value as? [String: Any], let type = fields["dtype"] as? String,
+      let dtype = [
+        "F16": DType.float16, "BF16": .bfloat16, "F32": .float32,
+      ][type],
+      let shape = fields["shape"] as? [Int], shape.count <= 2, shape.allSatisfy({ $0 > 0 }),
+      let offsets = fields["data_offsets"] as? [Int], offsets.count == 2,
+      offsets[0] >= 0, offsets[0] <= offsets[1], offsets[1] <= dataBytes
+    else { return nil }
+    var bytes = dtype.size
+    for side in shape {
+      let (product, overflow) = bytes.multipliedReportingOverflow(by: side)
+      guard !overflow else { return nil }
+      bytes = product
+    }
+    guard bytes == offsets[1] - offsets[0] else { return nil }
+    return Entry(dtype: dtype, shape: shape, range: offsets[0]..<offsets[1])
+  }
+
+  /// Pairs the tensors up and matches them with layers. Every tensor must
+  /// have a home: a LoRA applied in part is neither the model nor the LoRA.
+  private static func plan(_ entries: [String: Entry], file: String) throws -> [Plan] {
+    var layers: [String: [AnimaLoRATargets.Part: Entry]] = [:]
+    var unknown: [String] = []
+    var textEncoder = 0
+    for (key, entry) in entries {
+      switch AnimaLoRATargets.parse(key) {
+      case .layer(let layer, let part):
+        guard layers[layer, default: [:]].updateValue(entry, forKey: part) == nil else {
+          throw AnimaLoRAError.unreadable(
+            file: file, reason: "\(quoted(key)) is there twice under different names")
+        }
+      case .unsupported(let method):
+        throw AnimaLoRAError.unsupported(
+          file: file, reason: "it uses \(method), and only standard LoRA is supported")
+      case .textEncoder: textEncoder += 1
+      case .unknown: unknown.append(key)
+      }
+    }
+    let homeless = layers.keys.filter { AnimaLoRATargets.byName[$0] == nil }
+    let matched = layers.count - homeless.count
+    guard matched > 0 else {
+      let sample = entries.keys.min().map { ", such as \(quoted($0))" } ?? ""
+      throw AnimaLoRAError.wrongModel(
+        file: file, reason: "none of its \(entries.count) tensors fit\(sample)")
+    }
+    if textEncoder > 0 {
+      throw AnimaLoRAError.unsupported(
+        file: file, reason: "\(textEncoder) of its tensors change the text encoder")
+    }
+    guard homeless.isEmpty, unknown.isEmpty else {
+      let names = (homeless + unknown).sorted()
+      let sample = names.prefix(3).map(quoted).joined(separator: ", ")
+      throw AnimaLoRAError.wrongModel(
+        file: file, reason: "Anima has no place for \(names.count) of its parts, such as \(sample)")
+    }
+
+    return try layers.sorted { $0.key < $1.key }.map { layer, parts in
+      let target = AnimaLoRATargets.byName[layer]!
+      guard let down = parts[.down], let up = parts[.up] else {
+        throw AnimaLoRAError.unreadable(
+          file: file, reason: "layer \(quoted(layer)) is incomplete")
+      }
+      guard down.shape.count == 2, up.shape.count == 2, down.shape[0] == up.shape[1],
+        down.shape[0] <= maximumRank, parts[.alpha].map({ $0.shape.reduce(1, *) == 1 }) ?? true
+      else {
+        throw AnimaLoRAError.unreadable(
+          file: file, reason: "layer \(quoted(layer)) has the shapes \(down.shape) and \(up.shape)")
+      }
+      guard down.shape[1] == target.inputs, up.shape[0] == target.outputs else {
+        throw AnimaLoRAError.wrongModel(
+          file: file,
+          reason: "layer \(quoted(layer)) is \(up.shape[0]) x \(down.shape[1]), not "
+            + "\(target.outputs) x \(target.inputs)")
+      }
+      return Plan(target: target, down: down, up: up, alpha: parts[.alpha])
+    }
+  }
+
+  /// PEFT and diffusers store one alpha for the file as JSON metadata.
+  private static func peftAlpha(_ metadata: [String: String], file: String) throws -> Float? {
+    guard let text = metadata["lora_adapter_metadata"] else { return nil }
+    guard let config = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+    else { throw AnimaLoRAError.unreadable(file: file, reason: "its adapter settings are not valid") }
+    var alphas: Set<Float> = []
+    for (key, value) in config {
+      switch key.split(separator: ".").last {
+      case "lora_alpha":
+        guard let alpha = value as? Double else { break }
+        alphas.insert(Float(alpha))
+      case "use_rslora" where value as? Bool == true,
+        "alpha_pattern" where (value as? [String: Any])?.isEmpty == false:
+        throw AnimaLoRAError.unsupported(file: file, reason: "it scales its layers by \(key)")
+      default: break
+      }
+    }
+    guard alphas.count <= 1 else {
+      throw AnimaLoRAError.unsupported(file: file, reason: "it has more than one alpha")
+    }
+    return alphas.first
+  }
+
+  /// Key text from the file, kept short and on one line for messages.
+  private static func quoted(_ key: String) -> String {
+    let clean = key.unicodeScalars.prefix(80).map { $0.isASCII && $0.value >= 32 ? $0 : "?" }
+    return "\"" + String(String.UnicodeScalarView(clean)) + "\""
+  }
+
+  /// The tensors. Alpha follows the usual rule: the change is scaled by
+  /// alpha / rank, and a file without alpha means alpha = rank.
+  func load() throws -> [AnimaLoRATargets.Target: Layer] {
+    var layers: [AnimaLoRATargets.Target: Layer] = [:]
+    for plan in plans {
+      try Task.checkCancellation()
+      let down = try read(plan.down)
+      let up = try read(plan.up)
+      let alpha = try plan.alpha.map { try read($0).asType(.float32).item(Float.self) }
+        ?? fileAlpha ?? Float(plan.rank)
+      guard alpha.isFinite,
+        logicalAnd(isFinite(down).all(), isFinite(up).all()).item(Bool.self)
+      else {
+        throw AnimaLoRAError.unreadable(file: name, reason: "it holds values that are not numbers")
+      }
+      layers[plan.target] = Layer(down: down, up: up, scale: alpha / Float(plan.rank))
+    }
+    return layers
+  }
+
+  private func read(_ entry: Entry) throws -> MLXArray {
+    try handle.seek(toOffset: UInt64(dataStart + entry.range.lowerBound))
+    guard let data = try handle.read(upToCount: entry.range.count), data.count == entry.range.count
+    else { throw AnimaLoRAError.unreadable(file: name, reason: "it ends too early") }
+    return MLXArray(data, entry.shape, dtype: entry.dtype)
+  }
+}
+
+extension AnimaLoRASummary {
+  /// Checks a file without loading its tensors.
+  public static func read(_ url: URL) throws -> AnimaLoRASummary {
+    try AnimaLoRAFile(url: url).summary
+  }
+}

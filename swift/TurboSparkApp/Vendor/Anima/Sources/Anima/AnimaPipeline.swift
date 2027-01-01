@@ -12,6 +12,7 @@ public struct AnimaGenerationRequest: Sendable {
   public var seed: UInt64
   public var sampler: AnimaSampler
   public var model: String
+  public var loras: [AnimaLoRA]
 
   public init(
     prompt: String,
@@ -20,7 +21,8 @@ public struct AnimaGenerationRequest: Sendable {
     steps: Int = AnimaModelMetadata.recommendedInferenceSteps,
     seed: UInt64,
     sampler: AnimaSampler = .erSDE,
-    model: String
+    model: String,
+    loras: [AnimaLoRA] = []
   ) {
     self.prompt = prompt
     self.width = width
@@ -29,6 +31,7 @@ public struct AnimaGenerationRequest: Sendable {
     self.seed = seed
     self.sampler = sampler
     self.model = model
+    self.loras = loras
   }
 }
 
@@ -63,7 +66,9 @@ public final class AnimaPipeline: @unchecked Sendable {
     let adapter: AnimaTextAdapter
     let transformer: AnimaTransformer
     let vae: AnimaVAEDecoder
-    let step: Step
+    let loras = AnimaLoRAStack()
+    /// Compiled, so it keeps the modules it traced first.
+    var step: Step
   }
 
   private let logger: Logger
@@ -137,7 +142,18 @@ public final class AnimaPipeline: @unchecked Sendable {
 
     // Read the files now, so load time is not billed to the first image.
     eval(textEncoder, adapter, transformer, vae)
-    let step = compile { arrays in
+    let loaded = Model(
+      tokenizers: tokenizers, textEncoder: textEncoder, adapter: adapter,
+      transformer: transformer, vae: vae, step: Self.compiledStep(transformer))
+    model = loaded
+    loadedPath = path
+    Memory.clearCache()
+    logger.debug("Loaded Anima from \(root.path)")
+    return loaded
+  }
+
+  static func compiledStep(_ transformer: AnimaTransformer) -> Step {
+    compile { arrays in
       [
         transformer(
           latents: arrays[0], sigma: arrays[1], context: arrays[2], cos: arrays[3],
@@ -145,14 +161,19 @@ public final class AnimaPipeline: @unchecked Sendable {
         ).asType(.float32)
       ]
     }
-    let loaded = Model(
-      tokenizers: tokenizers, textEncoder: textEncoder, adapter: adapter,
-      transformer: transformer, vae: vae, step: step)
-    model = loaded
-    loadedPath = path
-    Memory.clearCache()
-    logger.debug("Loaded Anima from \(root.path)")
-    return loaded
+  }
+
+  /// Puts `loras` on the loaded model, in place of the ones it has.
+  @discardableResult
+  func applyLoRAs(_ loras: [AnimaLoRA]) throws -> Model {
+    guard var current = model else { throw AnimaPipelineError.modelNotLoaded }
+    if try current.loras.apply(
+      loras, transformer: current.transformer, adapter: current.adapter)
+    {
+      current.step = Self.compiledStep(current.transformer)
+      model = current
+    }
+    return current
   }
 
   /// PNG data for one image.
@@ -161,7 +182,8 @@ public final class AnimaPipeline: @unchecked Sendable {
   ) async throws -> Data {
     try Self.validate(request)
     let sigmas = try AnimaSchedule.sigmas(steps: request.steps)
-    let model = try loadModel(request.model, progress: progressHandler)
+    try loadModel(request.model, progress: progressHandler)
+    let model = try applyLoRAs(request.loras)
     func report(_ stage: AnimaGenerationProgress.Stage, _ step: Int) {
       progressHandler?(
         AnimaGenerationProgress(stage: stage, stepIndex: step, totalSteps: request.steps))
@@ -195,6 +217,7 @@ public final class AnimaPipeline: @unchecked Sendable {
   }
 
   static func validate(_ request: AnimaGenerationRequest) throws {
+    try AnimaLoRAStack.validate(request.loras)
     let multiple = AnimaModelMetadata.dimensionMultiple
     guard request.width > 0, request.height > 0,
       request.width % multiple == 0, request.height % multiple == 0

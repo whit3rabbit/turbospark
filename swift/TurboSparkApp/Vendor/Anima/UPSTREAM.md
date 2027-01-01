@@ -6,7 +6,7 @@ A Swift + MLX port of the Anima Turbo text-to-image path from
 
 Ported: both tokenizer paths and prompt weights, the Qwen3 text encoder, the
 text adapter, the transformer, the `er_sde` and `euler` samplers, and the
-Qwen-Image VAE decoder. Left out: guidance, LoRA, image-to-image, saving and
+Qwen-Image VAE decoder. Left out: guidance, image-to-image, saving and
 quantizing.
 
 Differences from mflux:
@@ -14,6 +14,9 @@ Differences from mflux:
 - The VAE decodes one frame as 2D convolutions, using only the last temporal
   tap of each kernel. The other taps see zero padding. It runs in bfloat16 and
   evaluates per block.
+- LoRA (`AnimaLoRA*.swift`) is not a port. It always runs beside the 8-bit
+  layer, as mflux does with `bake_lora=False`, and refuses a file with any
+  tensor it cannot place, where mflux prints a warning.
 - Text encoding stays in float32, as in mflux. Sampling arithmetic does too.
 
 `docs/ANIMA_PHASE0.md` records the parity results.
