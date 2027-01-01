@@ -49,11 +49,16 @@ turbospark-ocr --model unlimited-ocr-2-4bit page1.png
 
 Muse Glimmer 1.5 is a checkpoint of the `museGlimmer` family. The catalog row
 `museglimmer-1.5` is `mlx-community`'s 4-bit conversion with its vision tower.
+`museglimmer-1.5-optiq` is their OptiQ conversion, also with vision, which
+gives each matrix its own width from 3 to 8 bits. It decodes slower than the
+uniform 4-bit one. An install made by this version does not open in an older
+TurboSpark, which refuses it by name.
 The QAD INT4 repack also runs, without vision: its tower is quantized and the
 install says so. It has no catalog row, so it is pulled by name:
 
 ```sh
 turbospark-model pull museglimmer-1.5
+turbospark-model pull museglimmer-1.5-optiq
 turbospark-model pull --repo "seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit@d9104ae7bbff869ab182e12ae97e244d275c18b5" --alias museglimmer-1.5-qad
 ```
 

@@ -155,6 +155,133 @@ pub fn build_synthetic_muse_glimmer_install(
     write_install(dir, vocab_size, num_layers, model_id, false)
 }
 
+/// The `(bits, group)` [`build_synthetic_muse_optiq_install`] gives a tensor.
+/// Every shape `mlx-community/Muse-Glimmer-1.5-30B-OptiQ-4bit` uses appears,
+/// on a projection that uses it there.
+fn optiq_shape(base: &str) -> (u32, u32) {
+    let odd = base
+        .strip_prefix("model.layers.")
+        .and_then(|t| t.split('.').next())
+        .and_then(|l| l.parse::<usize>().ok())
+        .is_some_and(|l| l % 2 == 1);
+    let pick = |even, odd_layer| if odd { odd_layer } else { even };
+    match base.rsplit_once('.').map_or(base, |(head, role)| {
+        if role == "gate_proj" && head.ends_with("mlp") {
+            "mlp_gate"
+        } else {
+            role
+        }
+    }) {
+        "embed_tokens" => (4, 64),
+        "lm_head" => (6, 64),
+        "q_proj" => pick((8, 64), (5, 128)),
+        "k_proj" => pick((6, 64), (8, 128)),
+        "v_proj" => pick((8, 128), (6, 64)),
+        "o_proj" => pick((6, 128), (5, 64)),
+        "gate_proj" => pick((5, 128), (4, 64)),
+        "mlp_gate" => pick((3, 32), (4, 128)),
+        "up_proj" => pick((3, 64), (5, 128)),
+        "down_proj" => pick((4, 128), (3, 32)),
+        other => panic!("no OptiQ shape for {other}"),
+    }
+}
+
+/// A `muse_glimmer` install written from a checkpoint shaped as OptiQ's:
+/// `model.*` trunk names, a bare `lm_head`, and a width and group per
+/// projection (`optiq_shape`), through the config parser and the header
+/// rename a real pull runs.
+pub fn build_synthetic_muse_optiq_install(
+    dir: &std::path::Path,
+    vocab_size: i64,
+    num_layers: i64,
+    model_id: &str,
+) -> Result<ArchConfig, Box<dyn std::error::Error>> {
+    let arch = tiny_muse_glimmer_arch(vocab_size, num_layers);
+    let bare = |n: &str| n.strip_prefix("language_model.").unwrap_or(n).to_string();
+    let mut ts: Vec<Tensor> = Vec::new();
+    let mut block = serde_json::json!({"bits": 4, "group_size": 64, "mode": "affine"});
+    for (i, t) in checkpoint_tensors(&arch, false).into_iter().enumerate() {
+        let name = bare(&t.name);
+        if t.dtype != "U32" {
+            // The companions below replace the INT4 fixture's.
+            if !name.ends_with(".scales") && !name.ends_with(".biases") {
+                ts.push(Tensor { name, ..t });
+            }
+            continue;
+        }
+        let base = name.strip_suffix(".weight").expect("packed weight");
+        let (bits, group) = optiq_shape(base);
+        block[base] = serde_json::json!({"bits": bits, "group_size": group, "mode": "affine"});
+        let (rows, cols) = (t.shape[0] as usize, t.shape[1] as usize * 8);
+        ts.extend(affine_triple(
+            &name,
+            rows,
+            cols,
+            bits,
+            group,
+            9000 + i as u64,
+        ));
+    }
+    let config = serde_json::json!({"quantization": block}).to_string();
+    let quant = crate::parse_muse_glimmer_quantization(&config, false)?;
+    let blob = assemble_safetensors(&ts);
+    let source = MemoryRangeSource::new(&blob);
+    let mut headers = [parse_header(
+        &blob,
+        crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES,
+    )?];
+    crate::canonicalize_muse_headers(&mut headers)?;
+    write_muse_glimmer_install(dir, &arch, model_id, &headers[0], &source, &quant)?;
+    Ok(arch)
+}
+
+/// An MLX affine tensor of random codes at any width: each row one
+/// little-endian bitstream, BF16 companions per `group`. Scales are sized so
+/// the values span what [`int4_triple`]'s do, whatever the width.
+fn affine_triple(
+    name: &str,
+    rows: usize,
+    cols: usize,
+    bits: u32,
+    group: u32,
+    seed: u64,
+) -> Vec<Tensor> {
+    let base = name.strip_suffix(".weight").unwrap();
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 32) as u32
+    };
+    let row_bytes = cols * bits as usize / 8;
+    let packed: Vec<u8> = (0..rows * row_bytes).map(|_| next() as u8).collect();
+    let groups = cols / group as usize;
+    let levels = ((1u32 << bits) - 1) as f32;
+    let (mut scales, mut biases) = (Vec::new(), Vec::new());
+    for _ in 0..rows * groups {
+        let span = 0.1 + (next() % 1000) as f32 * 1e-4;
+        scales.extend(compute::f32_to_bf16(span / levels).to_le_bytes());
+        biases.extend(compute::f32_to_bf16(-span / 2.0).to_le_bytes());
+    }
+    let plane = |suffix: &str, bytes: Vec<u8>| Tensor {
+        name: format!("{base}.{suffix}"),
+        dtype: "BF16",
+        shape: vec![rows as u64, groups as u64],
+        bytes,
+    };
+    vec![
+        Tensor {
+            name: name.to_string(),
+            dtype: "U32",
+            shape: vec![rows as u64, (row_bytes / 4) as u64],
+            bytes: packed,
+        },
+        plane("scales", scales),
+        plane("biases", biases),
+    ]
+}
+
 /// [`build_synthetic_muse_glimmer_install`] plus a DFlash2 drafter and its
 /// `dflash2/config.json`, shaped as Meta's published one is: the same tensors
 /// as the Qwen drafters, `rms_norm_eps` 1e-5 and the trunk's rope theta.
@@ -205,7 +332,23 @@ fn write_install(
     with_dflash: bool,
 ) -> Result<ArchConfig, Box<dyn std::error::Error>> {
     let arch = tiny_muse_glimmer_arch(vocab_size, num_layers);
-    let vocab = vocab_size as usize;
+    let ts = checkpoint_tensors(&arch, with_dflash);
+    let blob = assemble_safetensors(&ts);
+    let source = MemoryRangeSource::new(&blob);
+    let header = parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES)?;
+    let quant = Gemma4Quant {
+        default_bits: 4,
+        group_size: 64,
+        bits_overrides: std::collections::HashMap::new(),
+        ..Default::default()
+    };
+    write_muse_glimmer_install(dir, &arch, model_id, &header, &source, &quant)?;
+    Ok(arch)
+}
+
+/// The fixture checkpoint: INT4 group 64 throughout, canonical names.
+fn checkpoint_tensors(arch: &ArchConfig, with_dflash: bool) -> Vec<Tensor> {
+    let (vocab, num_layers) = (arch.vocab_size as usize, arch.num_layers);
     let q_dim = NUM_HEADS * HEAD_DIM;
     let kv_dim = NUM_KV_HEADS * HEAD_DIM;
 
@@ -318,15 +461,5 @@ fn write_install(
         ));
     }
 
-    let blob = assemble_safetensors(&ts);
-    let source = MemoryRangeSource::new(&blob);
-    let header = parse_header(&blob, crate::safetensors_header::DEFAULT_MAX_HEADER_BYTES)?;
-    let quant = Gemma4Quant {
-        default_bits: 4,
-        group_size: 64,
-        bits_overrides: std::collections::HashMap::new(),
-        ..Default::default()
-    };
-    write_muse_glimmer_install(dir, &arch, model_id, &header, &source, &quant)?;
-    Ok(arch)
+    ts
 }

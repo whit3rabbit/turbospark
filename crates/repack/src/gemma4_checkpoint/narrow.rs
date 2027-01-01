@@ -2,7 +2,9 @@
 
 use super::config::{is_supported_affine_shape, Gemma4Error, Gemma4Quant, AFFINE_GROUP_SIZE};
 use super::shards::{le_u16, Gemma4Shards};
-use crate::resident_writer::{ResidentEntrySpec, ResidentTensorSpec, DTYPE_BF16, DTYPE_FP16};
+use crate::resident_writer::{
+    RawTensorSpec, ResidentEntrySpec, ResidentTensorSpec, DTYPE_BF16, DTYPE_FP16, DTYPE_GGUF_Q4_1,
+};
 
 /// One unquantized tensor narrowed to BF16, which is the only unquantized
 /// width this port can dispatch.
@@ -400,9 +402,13 @@ fn pass_through_packed_impl(
     let bits = quant.bits_for(base);
     let group_size = quant.group_for(base);
     // A shape with no kernel of its own may still have a lossless INT4/INT8
-    // group-64 form (`reexpressed_affine_bits`); only a parser that admits it
-    // (`parse_qwen4_quantization`) lets one reach this point.
-    let reexpress = if is_supported_affine_shape(bits, group_size) {
+    // group-64 form (`reexpressed_affine_bits`) or a lossless Q4_1 one
+    // (`affine_fits_q4_1`); only a parser that admits it
+    // (`parse_qwen4_quantization`, `parse_muse_glimmer_quantization`) lets one
+    // reach this point.
+    let as_q4_1 = super::config::affine_fits_q4_1(bits, group_size);
+    let native = quant.stores_native(base);
+    let reexpress = if is_supported_affine_shape(bits, group_size) || as_q4_1 || native {
         None
     } else if let Some(target) = super::config::reexpressed_affine_bits(bits, group_size) {
         Some(target)
@@ -521,6 +527,27 @@ fn pass_through_packed_impl(
             ),
         });
     }
+    if as_q4_1 {
+        let bytes = affine_g32_to_q4_1(
+            name,
+            &packed,
+            &scales,
+            &biases,
+            rows as usize,
+            cols as usize,
+            bits,
+        )?;
+        let dim = |v: u64| u32::try_from(v).map_err(|_| overflow());
+        return Ok((
+            ResidentEntrySpec::Raw(RawTensorSpec {
+                name: name.to_string(),
+                dtype: DTYPE_GGUF_Q4_1,
+                bytes,
+                shape: (dim(rows)?, dim(cols)?, 0, 0),
+            }),
+            Vec::new(),
+        ));
+    }
     let (packed, scales, biases, bits) = match reexpress {
         None => (packed, scales, biases, bits),
         Some(target) => {
@@ -556,6 +583,9 @@ fn pass_through_packed_impl(
         1 => ResidentEntrySpec::Int1(spec),
         2 => ResidentEntrySpec::Int2(spec),
         4 => ResidentEntrySpec::Int4(spec),
+        // Anything else at these widths was re-expressed above.
+        5 => ResidentEntrySpec::Int5(spec),
+        6 => ResidentEntrySpec::Int6(spec),
         _ => ResidentEntrySpec::Int8(spec),
     };
     let losses = if scales_lossy == 0 && biases_lossy == 0 {
@@ -567,6 +597,73 @@ fn pass_through_packed_impl(
             .collect()
     };
     Ok((spec, losses))
+}
+
+/// Elements and bytes of one GGUF Q4_1 block: f16 `d`, f16 `m`, 16 nibble
+/// bytes, `w = q * d + m`.
+const Q4_1_ELEMS: usize = 32;
+const Q4_1_BYTES: usize = 20;
+
+/// Rewrites an MLX affine tensor at 3 or 4 bits and group 32 as GGUF Q4_1:
+/// the same codes, one block per group, with each BF16 scale and bias as
+/// FP16. Group 32 has no INT4 form here (those kernels read group 64), and
+/// merging two groups would requantize.
+///
+/// A scale or bias FP16 cannot hold exactly is REFUSED, so the written
+/// tensor always dequantizes to the source's values.
+///
+/// The caller has checked `rows * cols` against the packed and companion
+/// lengths at the source shape.
+fn affine_g32_to_q4_1(
+    tensor: &str,
+    packed: &[u8],
+    scales: &[u16],
+    biases: &[u16],
+    rows: usize,
+    cols: usize,
+    bits: u32,
+) -> Result<Vec<u8>, Gemma4Error> {
+    let exact = |v: u16| -> Result<[u8; 2], Gemma4Error> {
+        let value = compute::bf16_to_f32(v);
+        let half = compute::quant_1bit::f32_to_f16(value);
+        if compute::quant_1bit::f16_to_f32(half).to_bits() != value.to_bits() {
+            return Err(Gemma4Error::UnsupportedDtype {
+                tensor: tensor.to_string(),
+                dtype: format!(
+                    "{bits}-bit quantization at group 32 whose scale or bias {value:e} is not \
+                     exact in FP16, which its Q4_1 form needs"
+                ),
+            });
+        }
+        Ok(half.to_le_bytes())
+    };
+    // Group 32 has no group-64 rewrite to borrow, but the codes do: moved to
+    // nibbles first, element `i` in nibble `i`.
+    let blocks_per_row = cols / Q4_1_ELEMS;
+    let src_row_bytes = cols * bits as usize / 8;
+    let mask = (1u32 << bits) - 1;
+    let mut out = Vec::with_capacity(rows * blocks_per_row * Q4_1_BYTES);
+    for r in 0..rows {
+        let src = &packed[r * src_row_bytes..(r + 1) * src_row_bytes];
+        let code = |i: usize| -> u8 {
+            let bit = i * bits as usize;
+            // A code spans at most two bytes (bits <= 8).
+            let lo = u32::from(src[bit / 8]);
+            let hi = src.get(bit / 8 + 1).copied().map_or(0, u32::from);
+            (((lo | (hi << 8)) >> (bit % 8)) & mask) as u8
+        };
+        for b in 0..blocks_per_row {
+            let group = r * blocks_per_row + b;
+            out.extend_from_slice(&exact(scales[group])?);
+            out.extend_from_slice(&exact(biases[group])?);
+            // ggml pairs element `j` (low nibble) with `j + 16` (high).
+            for j in 0..Q4_1_ELEMS / 2 {
+                let first = b * Q4_1_ELEMS + j;
+                out.push(code(first) | (code(first + Q4_1_ELEMS / 2) << 4));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Rewrites an MLX affine tensor at `src_bits`/`src_group` as the same codes
@@ -678,7 +775,7 @@ fn read_companion_plane(
 
 #[cfg(test)]
 mod reexpress_tests {
-    use super::reexpress_affine;
+    use super::{affine_g32_to_q4_1, reexpress_affine, Q4_1_BYTES};
     use crate::gemma4_checkpoint::config::reexpressed_affine_bits;
 
     fn bytes_of(plane: &[u16]) -> Vec<u8> {
@@ -741,6 +838,55 @@ mod reexpress_tests {
                 assert_eq!(got, want, "{bits}-bit group {group} row {r}");
             }
         }
+    }
+
+    /// Group 32 as Q4_1 holds the source's values, read back by ggml's own
+    /// decoder (`compute::dequantize_q4_1`) against the MLX bitstream one.
+    #[test]
+    fn group32_as_q4_1_is_lossless() {
+        let (rows, cols) = (3usize, 128usize);
+        for bits in [3u32, 4] {
+            let row_bytes = cols * bits as usize / 8;
+            let packed: Vec<u8> = (0..rows * row_bytes)
+                .map(|i| (i as u32).wrapping_mul(2_654_435_761).to_le_bytes()[3])
+                .collect();
+            let groups = cols / 32;
+            let plane = |base: f32, step: f32| -> Vec<u16> {
+                (0..rows * groups)
+                    .map(|g| compute::f32_to_bf16(base + g as f32 * step))
+                    .collect()
+            };
+            let (scales, biases) = (plane(0.01, 0.003), plane(-0.2, 0.01));
+            let out = affine_g32_to_q4_1("t", &packed, &scales, &biases, rows, cols, bits).unwrap();
+            assert_eq!(out.len(), rows * groups * Q4_1_BYTES);
+            for r in 0..rows {
+                let want = compute::dequant_ngram_row_bits(
+                    &packed[r * row_bytes..(r + 1) * row_bytes],
+                    &bytes_of(&scales[r * groups..(r + 1) * groups]),
+                    &bytes_of(&biases[r * groups..(r + 1) * groups]),
+                    cols,
+                    32,
+                    bits as usize,
+                );
+                let row = groups * Q4_1_BYTES;
+                let got = compute::dequantize_q4_1(&out[r * row..(r + 1) * row], cols);
+                assert_eq!(got, want, "{bits}-bit row {r}");
+            }
+        }
+    }
+
+    /// A BF16 scale below FP16's range would round to zero and silence its
+    /// group, so it is refused by name.
+    #[test]
+    fn a_scale_fp16_cannot_hold_is_refused() {
+        let good = compute::f32_to_bf16(0.01);
+        let tiny = compute::f32_to_bf16(1e-12);
+        let packed = [0x53u8; 12];
+        for (s, b) in [(tiny, good), (good, tiny)] {
+            let err = affine_g32_to_q4_1("layer.w", &packed, &[s], &[b], 1, 32, 3).unwrap_err();
+            assert!(err.to_string().contains("not exact in FP16"), "{err}");
+        }
+        assert!(affine_g32_to_q4_1("layer.w", &packed, &[good], &[good], 1, 32, 3).is_ok());
     }
 
     #[test]

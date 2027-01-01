@@ -275,15 +275,33 @@ pub fn canonicalize_qwen4_header(
     Ok(true)
 }
 
-/// The `language_model.` spelling of a bare `muse_glimmer` head name, or
+/// The trunk roots an OptiQ `muse_glimmer` conversion spells bare. Listed
+/// rather than taking all of `model.`, so a transformers export's
+/// `model.language_model.*` stays with quantize-on-install
+/// (`canonicalize_muse_hf_headers`) and an unknown name is still refused.
+const MUSE_BARE_TRUNK_ROOTS: [&str; 3] = ["model.embed_tokens", "model.layers", "model.norm"];
+
+fn is_muse_bare_trunk_name(name: &str) -> bool {
+    MUSE_BARE_TRUNK_ROOTS.iter().any(|root| {
+        name.strip_prefix(root)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('.'))
+    })
+}
+
+/// The `language_model.` spelling of a bare `muse_glimmer` text name, or
 /// `None` for every other name.
 ///
-/// `seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit` writes the head as
-/// `lm_head.{weight,scales,biases}` where mlx-community's 1.0 and 1.5
-/// conversions write `language_model.lm_head.*`; every other text name
-/// matches. Only the head moves: a `model.*` trunk is a transformers export,
-/// which quantize-on-install renames (`canonicalize_muse_hf_headers`).
+/// mlx-community's 1.0 and 1.5 conversions write `language_model.model.*`
+/// and `language_model.lm_head.*`. Two repacks differ:
+/// `seudonym/Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit` writes the head alone
+/// as `lm_head.*`, and `mlx-community/Muse-Glimmer-1.5-30B-OptiQ-4bit`
+/// writes the trunk as `model.*` too. The rename is all either needs: the
+/// OptiQ norms are byte-identical to the plain conversion's, without the
+/// `+1` mlx-lm bakes into some families' zero-centred norms.
 pub fn muse_canonical_name(name: &str) -> Option<String> {
+    if is_muse_bare_trunk_name(name) {
+        return Some(format!("language_model.{name}"));
+    }
     if name == "lm_head" {
         return Some("language_model.lm_head".to_string());
     }
@@ -291,10 +309,11 @@ pub fn muse_canonical_name(name: &str) -> Option<String> {
         .map(|tail| format!("language_model.lm_head.{tail}"))
 }
 
-/// Renames a bare `muse_glimmer` head onto the canonical namespace
+/// Renames a bare `muse_glimmer` head and trunk onto the canonical namespace
 /// (`muse_canonical_name`) across ALL shards. Refuses a checkpoint that
-/// carries both spellings, even split over two shards (one head's planes
-/// would come from two places), and any rename that collides.
+/// carries both spellings of either, even split over two shards (one
+/// tensor's planes would come from two places), and any rename that
+/// collides.
 ///
 /// Returns whether anything was renamed.
 pub fn canonicalize_muse_headers(
@@ -305,7 +324,18 @@ pub fn canonicalize_muse_headers(
     if !has_source {
         return Ok(false);
     }
-    if names().any(|n| n == "language_model.lm_head" || n.starts_with("language_model.lm_head.")) {
+    let bare_head = names().any(|n| n == "lm_head" || n.starts_with("lm_head."));
+    let bare_trunk = names().any(|n| is_muse_bare_trunk_name(n));
+    if bare_trunk && names().any(|n| n.starts_with("language_model.model.")) {
+        return Err(super::config::Gemma4Error::Config(
+            "Muse Glimmer checkpoint spells its trunk both model.* and language_model.model.*"
+                .into(),
+        ));
+    }
+    if bare_head
+        && names()
+            .any(|n| n == "language_model.lm_head" || n.starts_with("language_model.lm_head."))
+    {
         return Err(super::config::Gemma4Error::Config(
             "Muse Glimmer checkpoint spells its head both lm_head.* and \
              language_model.lm_head.*"
@@ -313,7 +343,7 @@ pub fn canonicalize_muse_headers(
         ));
     }
     // With the canonical spelling absent, a renamed name can only collide
-    // with another renamed one: the same head plane in two shards.
+    // with another renamed one: the same plane in two shards.
     let mut seen = std::collections::BTreeSet::new();
     for header in headers.iter_mut() {
         let mut renamed = std::collections::BTreeMap::new();
@@ -322,7 +352,7 @@ pub fn canonicalize_muse_headers(
                 Some(canonical) => {
                     if !seen.insert(canonical.clone()) {
                         return Err(super::config::Gemma4Error::Config(format!(
-                            "Muse Glimmer head normalization creates duplicate tensor \
+                            "Muse Glimmer name normalization creates duplicate tensor \
                              {canonical}"
                         )));
                     }

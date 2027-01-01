@@ -102,6 +102,8 @@ fn resident_tensors_keep_their_bytes_names_and_logical_shapes() {
             ResidentEntrySpec::Int4(_)
             | ResidentEntrySpec::Int1(_)
             | ResidentEntrySpec::Int2(_)
+            | ResidentEntrySpec::Int5(_)
+            | ResidentEntrySpec::Int6(_)
             | ResidentEntrySpec::Lamq(_) => {
                 panic!(
                     "nothing in a GGUF becomes an MLX affine width; transcode targets are INT8 only"

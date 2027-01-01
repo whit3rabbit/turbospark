@@ -2079,8 +2079,9 @@ split as the llama flow. Numbers are in [BENCHMARKS.md](BENCHMARKS.md),
 - **Exact arm, 16 rows:** scalar M-row GEMMs, bit-identical to the per-token
   loop. `TURBOSPARK_PREFILL_STEEL=0` selects it.
 - **Steel arm, up to 64 rows, the default:** Steel INT4 GEMMs, held to a KL
-  bound by `crates/bench/tests/muse15_prefill_arm_probe.rs`. It needs all
-  eight projections of every layer INT4.
+  bound by `crates/bench/tests/muse15_prefill_arm_probe.rs`. It needs at
+  least one INT4 projection. In a mixed-width install (OptiQ) the other
+  projections run their exact M-row kernels in slices of the same batch.
 - **Both arms** encode RMSNorm and RoPE once per micro-batch. Attention still
   runs row by row through `encode_attention_any`, so the decode kernel choice
   (`TURBOSPARK_ATTN_DECODE_KERNEL`) moves prefill too. On a long prompt that
@@ -2095,6 +2096,25 @@ this.
 Still on the per-token prefill loop: image prompts, a quantized KV cache, and
 `TURBOSPARK_BATCHED_GEMV=0`. All three use the GQA kernel now unless it is
 overridden, and image prompts have not been gated with it.
+
+**Native 5- and 6-bit matrices (2027-01-01).** MLX affine widths with no
+kernel of their own are rewritten without loss at intake: 3 and 4 bits to
+INT4, 5, 6 and 8 to INT8, all at group 64. The Muse reader keeps 5 and 6 bits
+as the source wrote them instead, at group 64 or 128, under resident tags 37
+and 38. `gpu::dequant_affine_bits` runs them, and every batch width lands on
+the one-row bits. `crates/gpu/tests/affine_native_width_bench.rs` compares it
+with the rewrite (M4 Max, AC; time relative to the rewritten form):
+
+| width | one row | 16 rows |
+|---|---|---|
+| 5-bit | 0.50 to 0.56 | 0.93 to 0.96 |
+| 6-bit | 0.58 to 0.66 | 0.85 to 0.86 |
+| 3-bit | 0.93 to 0.98 | 0.89 to 0.90 |
+
+3-bit stays INT4. Its gain is small, and storing it natively would take those
+matrices off the Steel arm. Group-32 tensors become Q4_1 blocks, and only when
+every scale and bias is exact in FP16. An older build refuses an install with
+tag 37 or 38 by name.
 
 **Tried or priced, not done:**
 

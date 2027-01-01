@@ -167,7 +167,7 @@ impl RealForwardRunner {
                 // The dtypes `encode_gemm_any` serves.
                 let served = match e.dtype {
                     DTYPE_INT4_STRIPS => strips,
-                    dtype => matches!(dtype, 1 | 4 | 5 | 6 | 7 | 8 | 13 | 15 | 16),
+                    dtype => matches!(dtype, 1 | 4 | 5 | 6 | 7 | 8 | 13 | 15 | 16 | 27 | 37 | 38),
                 };
                 if !served {
                     return Some(format!(
@@ -193,30 +193,31 @@ impl RealForwardRunner {
     }
 
     /// The Steel arm's micro-batch, or `None` where the exact arm runs: the
-    /// knob off, a projection Steel does not serve (it would take the exact
-    /// kernels at a width nothing has gated), or a ring too tight for a batch
-    /// wider than the exact arm's.
+    /// knob off, no INT4 projection for Steel to serve, or a ring too tight
+    /// for a batch wider than the exact arm's.
+    ///
+    /// A projection of another width (OptiQ mixes them) runs its exact M-row
+    /// kernel in slices of the wider batch, which `encode_gemm_rows` does per
+    /// tensor. `muse_batched_refusal` has already required that kernel.
     fn muse_steel_rows(&self) -> Option<usize> {
         if !self.prefill_steel {
             return None;
         }
         let window = self.arch.sliding_window as usize;
         let mut rows = QWEN_STEEL_PREFILL_BATCH;
+        let mut any_int4 = false;
         for layer in 0..self.arch.num_layers as usize {
             // The headroom rule `muse_batched_refusal` applies at 16 rows.
             let ring = self.kv.ring_capacity(layer);
             if ring != 0 {
                 rows = rows.min((ring + 1).saturating_sub(window));
             }
-            let int4 = PROJECTIONS.iter().all(|suffix| {
+            any_int4 |= PROJECTIONS.iter().any(|suffix| {
                 entry(&self.index, &layer_tensor(layer, suffix))
                     .is_ok_and(|e| matches!(e.dtype, 4 | DTYPE_INT4_STRIPS))
             });
-            if !int4 {
-                return None;
-            }
         }
-        (rows > MAX_PREFILL_BATCH).then_some(rows)
+        (any_int4 && rows > MAX_PREFILL_BATCH).then_some(rows)
     }
 
     /// Allocates the scratch for whichever batched arm applies and returns

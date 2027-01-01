@@ -4,8 +4,8 @@
 // tokens through one K-quant matrix in ONE dispatch. PORT-LOCAL, like every
 // GGUF kernel here: the Swift engine has no GGUF intake.
 //
-// Concatenated AFTER dequant_q4_k.metal, dequant_q6_k.metal and
-// dequant_q8_0.metal (crate Gotcha 4), which supply the block constants and
+// Concatenated AFTER dequant_q4_k.metal, dequant_q6_k.metal,
+// dequant_q8_0.metal and dequant_legacy.metal (crate Gotcha 4), which supply the block constants and
 // the includes. Never compile this file alone.
 //
 // WHY A KERNEL AND NOT A LOOP. `encode_gemm_any` refuses a sequential GEMV
@@ -398,6 +398,48 @@ kernel void dequant_q8_0_gemm_simd(
         float q = float(int(as_type<int8_t>(blk[2 + lane])));
         const float w = d * q;
         const uint at = b * kQ8_0BlockElems + lane;
+        #pragma clang loop unroll_count(4)
+        for (uint bi = 0; bi < b_dim; ++bi) {
+            acc[bi] = fma(w, float(x[bi * N + at]), acc[bi]);
+        }
+    }
+
+    for (uint bi = 0; bi < b_dim; ++bi) {
+        const float s = simd_sum(acc[bi]);
+        if (lane == 0) {
+            y[bi * M + row] = half(s);
+        }
+    }
+}
+
+// Q4_1: `dequant_q4_1_gemv_simd`'s walk, B accumulators.
+[[kernel, max_total_threads_per_threadgroup(256)]]
+kernel void dequant_q4_1_gemm_simd(
+    device const uint8_t* W      [[buffer(0)]],
+    device const half*    x      [[buffer(1)]],
+    device half*          y      [[buffer(2)]],
+    constant uint&        M      [[buffer(3)]],
+    constant uint&        N      [[buffer(4)]],
+    constant uint&        B      [[buffer(5)]],
+    uint                  tg_idx [[threadgroup_position_in_grid]],
+    uint                  sg_idx [[simdgroup_index_in_threadgroup]],
+    uint                  lane   [[thread_index_in_simdgroup]]
+) {
+    const uint b_dim = kq_batch(B);
+    const uint row = tg_idx * kRowsPerTGLegacy + sg_idx;
+    if (row >= M) return;
+
+    const uint n_blocks = N / kLegacyBlockElems;
+    device const uint8_t* W_row = W + ulong(row) * n_blocks * 20;
+
+    float acc[kMaxBatchRowsKQuant];
+    for (uint bi = 0; bi < b_dim; ++bi) {
+        acc[bi] = 0.0f;
+    }
+
+    for (uint b = 0; b < n_blocks; ++b) {
+        const float w = q4_1_elem(W_row + b * 20, lane);
+        const uint at = b * kLegacyBlockElems + lane;
         #pragma clang loop unroll_count(4)
         for (uint bi = 0; bi < b_dim; ++bi) {
             acc[bi] = fma(w, float(x[bi * N + at]), acc[bi]);

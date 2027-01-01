@@ -239,7 +239,8 @@ pub fn evaluate_config(
     // (`repack::reexpressed_affine_bits`) or reads with wide routed pairs.
     //
     // The qwen3_5 dense family reads through its own reader for the same
-    // lossless rewrite: Lumine2's MLX build is 6-bit on every matrix.
+    // lossless rewrite: Lumine2's MLX build is 6-bit on every matrix. Muse
+    // Glimmer too, for OptiQ's per-projection widths.
     //
     // Mistral 5 too: its block is affine at the top with mxfp4 routed planes
     // per tensor, the inverse of the one mixed shape the generic reader takes.
@@ -270,6 +271,8 @@ pub fn evaluate_config(
         (flint && repack::flint_admits_affine_shape(name, bits, gs))
             || (qwen4 && repack::qwen4_admits_affine_shape(name, bits, gs))
             || (gdn_dense && repack::qwen_gdn_dense_admits_affine_shape(name, bits, gs))
+            || (family == ModelFamily::MuseGlimmer
+                && repack::muse_glimmer_admits_affine_shape(name, bits, gs))
     };
     match parsed_quant {
         Ok(quant) => {

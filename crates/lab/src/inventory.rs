@@ -31,6 +31,8 @@ pub fn dtype_name(tag: u8) -> String {
         DTYPE_INT1_AFFINE => "int1_affine".into(),
         DTYPE_INT2_AFFINE => "int2_affine".into(),
         DTYPE_LAMQ => "lamq".into(),
+        37 => "int5_affine".into(),
+        38 => "int6_affine".into(),
         other => format!("dtype_{other}"),
     }
 }

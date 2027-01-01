@@ -68,6 +68,8 @@ mod dequant_2bit_gemm_batch;
 #[cfg(target_os = "macos")]
 mod dequant_2bit_gemv;
 #[cfg(target_os = "macos")]
+mod dequant_affine_bits;
+#[cfg(target_os = "macos")]
 mod dequant_ext_gemv;
 #[cfg(target_os = "macos")]
 mod dequant_int4_batch;
@@ -277,6 +279,11 @@ pub use dequant_2bit_gemm_batch::{dequant_int2_gemm_resident, encode_dequant_int
 pub use dequant_2bit_gemv::{
     dequant_int2_gemv, dequant_int2_gemv_resident, encode_dequant_int2_gemv_resident,
     encode_embed_lookup_int2, int2_row_bytes, Int2AffineRowGpu, Int2ResidentMatrix,
+};
+#[cfg(target_os = "macos")]
+pub use dequant_affine_bits::{
+    encode_dequant_affine_bits_resident, encode_dequant_affine_bits_resident_blocked,
+    AffineBitsMatrix,
 };
 #[cfg(target_os = "macos")]
 pub use dequant_ext_gemv::{

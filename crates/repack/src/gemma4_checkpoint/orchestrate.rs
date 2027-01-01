@@ -547,6 +547,8 @@ fn read_one_resident_entry(
                 let delta = role.delta(crate::flint_rebalance::FLINT_SWIGLU_SHIFT);
                 if let ResidentEntrySpec::Int1(spec)
                 | ResidentEntrySpec::Int2(spec)
+                | ResidentEntrySpec::Int5(spec)
+                | ResidentEntrySpec::Int6(spec)
                 | ResidentEntrySpec::Int4(spec)
                 | ResidentEntrySpec::Int8(spec) = &mut entry
                 {

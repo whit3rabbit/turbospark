@@ -291,6 +291,7 @@ Dense models do not stream, so budget roughly the on-disk size plus KV and scrat
 | Qwen3-VL 4B Instruct | INT4 (group 64) | MLX | ~2.3 GB | text trunk, with image input via the combined deepstack install (~2.9 GB) |
 | Muse Glimmer 30B | INT4 (group 64) | MLX | ~16 GB | |
 | Muse Glimmer 1.5 30B (`museglimmer-1.5`) | INT4 (group 64) + BF16 tower | MLX | ~20 GB | reasons at length before answering; image input included |
+| Muse Glimmer 1.5 30B OptiQ (`museglimmer-1.5-optiq`) | mixed 3 to 8 bit + BF16 tower | MLX | ~21 GB | the same model with a width per matrix; image input included |
 | Humanizer 12B (dense Gemma 4, `humanizer-12b`) | INT8 (group 64) | MLX | ~12.7 GB | raw-completion rewriter behind [Humanize](#humanize), no chat template |
 | Spark-X2.5 4B | Q4_K_M | GGUF | ~2.6 GB | |
 | LFM3 1.7B (`lfm3-1.7b`, `lfm3-1.7b-q8`) | INT4 (group 64) / Q8_0 | MLX + GGUF | ~1.0 / 1.8 GB | dense hybrid of gated short-conv and attention layers; chunked prefill on the INT4 install only |

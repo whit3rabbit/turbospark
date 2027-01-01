@@ -471,3 +471,24 @@ fn a_mixed_or_duplicated_head_spelling_is_refused() {
     let err = crate::canonicalize_muse_headers(&mut twice).unwrap_err();
     assert!(err.to_string().contains("duplicate tensor"), "{err}");
 }
+
+/// Both trunk spellings in one checkpoint, in one shard or split over two,
+/// are refused; a bare head beside a canonical trunk (QAD) is not.
+#[test]
+fn a_mixed_trunk_spelling_is_refused() {
+    let norm = |name: &str| crate::synthetic_real::bf16_vector(name, 8, 1.0, 1);
+    let header = |names: &[&str]| {
+        let ts: Vec<Tensor> = names.iter().map(|n| norm(n)).collect();
+        parse_header(&assemble_safetensors(&ts), DEFAULT_MAX_HEADER_BYTES).unwrap()
+    };
+    let (bare, canonical) = ("model.norm.weight", "language_model.model.norm.weight");
+    for mut headers in [
+        vec![header(&[bare, canonical])],
+        vec![header(&[bare]), header(&[canonical])],
+    ] {
+        let err = crate::canonicalize_muse_headers(&mut headers).unwrap_err();
+        assert!(err.to_string().contains("trunk both model.*"), "{err}");
+    }
+    let mut qad = vec![header(&["lm_head.weight", canonical])];
+    assert!(crate::canonicalize_muse_headers(&mut qad).unwrap());
+}

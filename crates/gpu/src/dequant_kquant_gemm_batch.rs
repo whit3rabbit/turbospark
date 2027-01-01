@@ -1,5 +1,5 @@
 //! Host-side dispatch for `shaders/dequant_kquant_batch.metal`: the GGUF
-//! Q4_K, Q6_K and Q8_0 GEMVs with B right-hand sides, so the speculative
+//! Q4_K, Q6_K, Q8_0 and Q4_1 GEMVs with B right-hand sides, so the speculative
 //! verify pass runs B drafted tokens through one K-quant matrix in ONE
 //! dispatch.
 //!
@@ -16,6 +16,7 @@ use metal::{FunctionConstantValues, MTLDataType};
 use crate::bytes::{half_slice_to_le_bytes, read_half_buffer, u32_bytes};
 use crate::context::{GpuError, MetalContext, PassEncoder};
 use crate::dequant_int4_batch::MAX_BATCH_ROWS;
+use crate::dequant_legacy_gemv::LegacyBlockType;
 use crate::dequant_q4_k_gemv::q4_k_row_bytes;
 use crate::dequant_q5_k_gemv::q5_k_row_bytes;
 use crate::dequant_q6_k_gemv::q6_k_row_bytes;
@@ -28,6 +29,7 @@ const SOURCE: &str = concat!(
     include_str!("shaders/dequant_q5_k.metal"),
     include_str!("shaders/dequant_q6_k.metal"),
     include_str!("shaders/dequant_q8_0.metal"),
+    include_str!("shaders/dequant_legacy.metal"),
     include_str!("shaders/dequant_kquant_batch.metal")
 );
 const THREADS_PER_GROUP: u64 = 256; // 8 rows/threadgroup * 32 lanes/SIMD group.
@@ -40,6 +42,9 @@ pub enum KQuantBatchType {
     Q5K,
     Q6K,
     Q8_0,
+    /// A legacy type rather than a K-quant; batched because MLX 3- and 4-bit
+    /// group-32 tensors install as Q4_1.
+    Q4_1,
 }
 
 impl KQuantBatchType {
@@ -49,6 +54,7 @@ impl KQuantBatchType {
             Self::Q5K => "dequant_q5_k_gemm_simd",
             Self::Q6K => "dequant_q6_k_gemm_simd",
             Self::Q8_0 => "dequant_q8_0_gemm_simd",
+            Self::Q4_1 => "dequant_q4_1_gemm_simd",
         }
     }
 
@@ -60,6 +66,7 @@ impl KQuantBatchType {
             Self::Q5K => q5_k_row_bytes(cols),
             Self::Q6K => q6_k_row_bytes(cols),
             Self::Q8_0 => q8_0_row_bytes(cols),
+            Self::Q4_1 => LegacyBlockType::Q4_1.row_bytes(cols),
         }
     }
 }

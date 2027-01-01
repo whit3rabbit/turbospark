@@ -81,15 +81,28 @@ fn corrupt(detail: impl Into<String>) -> ModelError {
     }
 }
 
+/// Bytes of one BF16 value per `group` columns of every row.
+fn rows_by_groups(entry: &ResidentIndexEntry, group: u64) -> u64 {
+    u64::from(entry.shape.0) * (u64::from(entry.shape.1) / group) * 2
+}
+
 fn validate_fixed_affine_entry(entry: &ResidentIndexEntry) -> Result<(), ModelError> {
     let bits = match entry.dtype {
         4 => 4u64,
         5 => 8u64,
+        // Native 5- and 6-bit entries (`repack::DTYPE_INT5_AFFINE`, `INT6`)
+        // keep their source's group, 64 or 128.
+        37 => 5u64,
+        38 => 6u64,
         _ => return Ok(()),
+    };
+    let group = match entry.dtype {
+        37 | 38 if entry.scale_size == rows_by_groups(entry, 128) => 128u64,
+        _ => 64,
     };
     let rows = u64::from(entry.shape.0);
     let cols = u64::from(entry.shape.1);
-    if rows == 0 || cols == 0 || cols % 64 != 0 {
+    if rows == 0 || cols == 0 || cols % group != 0 {
         return Err(corrupt(format!(
             "tensor {} has invalid affine shape {}x{}",
             entry.name, rows, cols
@@ -103,7 +116,7 @@ fn validate_fixed_affine_entry(entry: &ResidentIndexEntry) -> Result<(), ModelEr
         .and_then(|value| value.checked_div(8))
         .ok_or_else(|| corrupt(format!("tensor {} packed size overflows", entry.name)))?;
     let companions = rows
-        .checked_mul(cols / 64)
+        .checked_mul(cols / group)
         .and_then(|value| value.checked_mul(2))
         .ok_or_else(|| corrupt(format!("tensor {} companion size overflows", entry.name)))?;
     if entry.size_bytes != packed || entry.scale_size != companions || entry.bias_size != companions
