@@ -1,4 +1,5 @@
 import Foundation
+import ImageLoRAEngine
 import Logging
 import MLX
 import MLXNN
@@ -14,6 +15,7 @@ public struct QwenImageGenerationRequest: Sendable {
   public var outputPath: URL
   public var model: String
   public var promptMaxTokens: Int
+  public var loras: [LoRAInput]
 
   public init(
     prompt: String,
@@ -24,7 +26,8 @@ public struct QwenImageGenerationRequest: Sendable {
     seed: UInt64? = nil,
     outputPath: URL = URL(fileURLWithPath: "qwen-image.png"),
     model: String,
-    promptMaxTokens: Int = QwenImageModelMetadata.promptMaxTokens
+    promptMaxTokens: Int = QwenImageModelMetadata.promptMaxTokens,
+    loras: [LoRAInput] = []
   ) {
     self.prompt = prompt
     self.width = width
@@ -35,6 +38,7 @@ public struct QwenImageGenerationRequest: Sendable {
     self.outputPath = outputPath
     self.model = model
     self.promptMaxTokens = promptMaxTokens
+    self.loras = loras
   }
 }
 
@@ -98,7 +102,10 @@ public final class QwenImage21Pipeline: @unchecked Sendable {
   private let vaeDecodeDtype: DType
   private var tokenizer: QwenTokenizer?
   private var textEncoder: Qwen3VLTextEncoder?
-  private var transformer: QwenImage21Transformer2DModel?
+  private var transformer: QwenImage21Transformer2DModel? {
+    didSet { loras = LoRAStack(table: .qwenImage21) }
+  }
+  private var loras = LoRAStack(table: .qwenImage21)
   private var vae: AutoencoderKLQwenImage21?
   private var configs: QwenImageWeightsMapper.ComponentConfigs?
   private var snapshot: URL?
@@ -253,7 +260,8 @@ public final class QwenImage21Pipeline: @unchecked Sendable {
   ) async throws -> Data {
     let decoded = try await generateCore(request, progressHandler: progressHandler)
     progressHandler?(GenerationProgress(stage: .saving, stepIndex: request.steps, totalSteps: request.steps))
-    let data = try QwenImageIO.pngData(from: decoded)
+    let data = try QwenImageIO.pngData(
+      from: decoded, note: LoRAInput.note(for: request.loras))
     logger.info("Generated image data (\(data.count) bytes)")
     return data
   }
@@ -275,6 +283,7 @@ public final class QwenImage21Pipeline: @unchecked Sendable {
       throw QwenImagePipelineError.invalidSteps(request.steps)
     }
 
+    try LoRAStack.validate(request.loras, table: .qwenImage21)
     try await loadModel(modelSpec: request.model, progressHandler: progressHandler)
 
     guard let configs else { throw QwenImagePipelineError.modelNotLoaded }
@@ -297,6 +306,7 @@ public final class QwenImage21Pipeline: @unchecked Sendable {
     // 2. Denoise. Under `.staged` the transformer is released inside
     //    `denoise`'s caller, before the VAE decode.
     try loadTransformerIfNeeded(progressHandler)
+    if let transformer { try loras.apply(request.loras, to: ["transformer": transformer]) }
     let latentHeight = height / QwenImageModelMetadata.vaeScaleFactor
     let latentWidth = width / QwenImageModelMetadata.vaeScaleFactor
     let latents = try await denoise(

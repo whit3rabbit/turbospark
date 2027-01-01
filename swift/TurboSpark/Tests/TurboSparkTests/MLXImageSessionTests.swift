@@ -101,7 +101,7 @@ final class MLXImageSessionTests: XCTestCase {
     func testRefusesWhatTheHelperMustNotSee() async throws {
         let marker = folder.appendingPathComponent("ran")
         let script = try helper("touch '\(marker.path)'")
-        XCTAssertThrowsError(try TurboSparkMLXImageSession(model: model(family: "z-image-turbo"), helper: script))
+        XCTAssertThrowsError(try TurboSparkMLXImageSession(model: model(family: "krea-2-turbo"), helper: script))
         XCTAssertThrowsError(
             try TurboSparkMLXImageSession(model: model(source: "/nonexistent"), helper: script))
 
@@ -128,6 +128,13 @@ final class MLXImageSessionTests: XCTestCase {
             }
             XCTAssertTrue(reason.contains("multiples of 16"), reason)
         }
+        // Qwen-Image would round the size down and say nothing.
+        let qwen = try TurboSparkMLXImageSession(
+            model: model(family: "qwen-image-2.1-turbo"), helper: script)
+        let reason = await message {
+            for try await _ in qwen.generate(prompt: "a fox", seed: 1, width: 1024, height: 1008) {}
+        }
+        XCTAssertTrue(reason.contains("multiples of 32"), reason)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
     }
 

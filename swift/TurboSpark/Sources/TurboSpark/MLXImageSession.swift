@@ -1,11 +1,12 @@
 import Foundation
 
-/// Draws with an installed model that only MLX can run, today Anima Turbo.
+/// Draws on MLX with an installed Anima Turbo, Qwen-Image 2.1 Turbo or Z-Image
+/// Turbo. LoRAs work only here: `TurboSparkImageSession` has none.
 ///
 /// This library has no MLX engine, so each image runs in the
 /// `turbospark-image-mlx` helper the macOS app ships. Every image loads the
 /// model again, and all sessions in this process take turns, because one image
-/// needs about 10 GiB.
+/// needs 10 GiB or more.
 public final class TurboSparkMLXImageSession: Sendable {
     /// A LoRA file to draw with. The helper checks the file itself and refuses
     /// one it cannot use in full.
@@ -30,6 +31,10 @@ public final class TurboSparkMLXImageSession: Sendable {
 
     private static let queue = DispatchQueue(
         label: "com.turbospark.mlx-image-session", qos: .userInitiated)
+    /// What each family's sides must be multiples of.
+    private static let sideMultiples: [String: UInt32] = [
+        "anima-turbo": 16, "qwen-image-2.1-turbo": 32, "z-image": 16,
+    ]
     private static let maximumLoRAs = 8
     private static let strengthRange: ClosedRange<Float> = -4...4
 
@@ -40,7 +45,7 @@ public final class TurboSparkMLXImageSession: Sendable {
 
     /// `helper` replaces the search of `helperURL()`.
     public init(model: ImageInstalledModel, helper: URL? = nil) throws {
-        guard model.family == "anima-turbo" else {
+        guard Self.sideMultiples[model.family] != nil else {
             throw TurboSparkError(
                 code: .invalidArgument, message: "\(model.alias) is not a model the MLX helper can draw")
         }
@@ -49,11 +54,11 @@ public final class TurboSparkMLXImageSession: Sendable {
               FileManager.default.fileExists(atPath: source, isDirectory: &isFolder), isFolder.boolValue
         else {
             throw TurboSparkError(
-                code: .open, message: "\(model.alias) has no source weights; delete it and install it again")
+                code: .open, message: "\(model.alias) has no source weights; delete it and install it in the TurboSpark app")
         }
         guard let helper = helper ?? Self.helperURL() else {
             throw TurboSparkError(
-                code: .open, message: "this model needs the TurboSpark app (0.21 or newer) in /Applications")
+                code: .open, message: "this model needs the TurboSpark app in /Applications")
         }
         self.helper = helper
         self.source = source
@@ -73,8 +78,8 @@ public final class TurboSparkMLXImageSession: Sendable {
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
-    /// Draws one image. Sides are 512 to 1024 pixels, in multiples of 16.
-    /// Cancelling the task that reads the stream stops the helper.
+    /// Draws one image. Sides are 512 to 1024 pixels, in multiples of 16
+    /// (32 for Qwen-Image). Cancelling the task that reads the stream stops the helper.
     public func generate(
         prompt: String, seed: UInt64, width: UInt32 = 1024, height: UInt32 = 1024,
         loras: [LoRAFile] = []
@@ -86,7 +91,7 @@ public final class TurboSparkMLXImageSession: Sendable {
             }
             Self.queue.async { [self] in
                 do {
-                    try Self.check(prompt: prompt, width: width, height: height, loras: loras)
+                    try check(prompt: prompt, width: width, height: height, loras: loras)
                     var arguments = [
                         "--family", family, "--source", source, "--prompt", prompt,
                         "--width", "\(width)", "--height", "\(height)",
@@ -104,7 +109,7 @@ public final class TurboSparkMLXImageSession: Sendable {
         }
     }
 
-    private static func check(
+    private func check(
         prompt: String, width: UInt32, height: UInt32, loras: [LoRAFile]
     ) throws {
         func refuse(_ message: String) -> TurboSparkError {
@@ -112,14 +117,15 @@ public final class TurboSparkMLXImageSession: Sendable {
         }
         guard !prompt.allSatisfy(\.isWhitespace) else { throw refuse("the image prompt is empty") }
         // The command line's limits. The helper would accept larger images.
-        guard [width, height].allSatisfy({ (512...1024).contains($0) && $0 % 16 == 0 }) else {
-            throw refuse("image sides must be 512 to 1024 pixels, in multiples of 16, got \(width)x\(height)")
+        let multiple = Self.sideMultiples[family] ?? 16
+        guard [width, height].allSatisfy({ (512...1024).contains($0) && $0 % multiple == 0 }) else {
+            throw refuse("image sides must be 512 to 1024 pixels, in multiples of \(multiple), got \(width)x\(height)")
         }
-        guard loras.count <= maximumLoRAs else {
-            throw refuse("at most \(maximumLoRAs) LoRAs can be used at once")
+        guard loras.count <= Self.maximumLoRAs else {
+            throw refuse("at most \(Self.maximumLoRAs) LoRAs can be used at once")
         }
         for lora in loras {
-            guard strengthRange.contains(lora.strength) else {
+            guard Self.strengthRange.contains(lora.strength) else {
                 throw refuse("LoRA strength must be between -4 and 4, got \(lora.strength)")
             }
             guard lora.url.isFileURL, FileManager.default.fileExists(atPath: lora.url.path) else {

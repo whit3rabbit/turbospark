@@ -14,7 +14,8 @@ Differences from mflux:
 - The VAE decodes one frame as 2D convolutions, using only the last temporal
   tap of each kernel. The other taps see zero padding. It runs in bfloat16 and
   evaluates per block.
-- LoRA (`AnimaLoRA*.swift`) is not a port. It always runs beside the 8-bit
+- LoRA (`../ImageLoRA`, with the layer names in `AnimaLoRATable.swift`) is not a
+  port. It always runs beside the 8-bit
   layer, as mflux does with `bake_lora=False`, and refuses a file with any
   tensor it cannot place, where mflux prints a warning.
 - Text encoding stays in float32, as in mflux. Sampling arithmetic does too.

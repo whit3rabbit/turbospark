@@ -1,3 +1,4 @@
+import ImageLoRAEngine
 import MLX
 import XCTest
 
@@ -43,7 +44,7 @@ final class AnimaLoRAParityTests: XCTestCase {
       else { continue }
       let expected = try MLX.loadArrays(url: stored)
       let strength = try XCTUnwrap(expected["strength"]).item(Float.self)
-      let summary = try AnimaLoRASummary.read(file)
+      let summary = try LoRASummary.read(file, table: .anima)
       let target = try XCTUnwrap(expected["velocity_f32"])
       let lora = AnimaLoRA(url: file, strength: strength)
       let drawn = try velocity([lora])

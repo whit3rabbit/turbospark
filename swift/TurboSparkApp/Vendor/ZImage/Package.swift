@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "ZImage", targets: ["ZImage"])
     ],
     dependencies: [
+        .package(path: "../ImageLoRA"),
         .package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.30.6")),
         .package(url: "https://github.com/huggingface/swift-huggingface.git", from: "0.7.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", .upToNextMinor(from: "1.1.9")),
@@ -17,6 +18,7 @@ let package = Package(
         .target(
             name: "ZImage",
             dependencies: [
+                .product(name: "ImageLoRAEngine", package: "ImageLoRA"),
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "MLXFast", package: "mlx-swift"),
                 .product(name: "MLXNN", package: "mlx-swift"),
@@ -28,6 +30,11 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log")
             ],
             path: "Sources/ZImage"
+        ),
+        .testTarget(
+            name: "ZImageTests",
+            dependencies: ["ZImage"],
+            path: "Tests/ZImageTests"
         )
     ]
 )

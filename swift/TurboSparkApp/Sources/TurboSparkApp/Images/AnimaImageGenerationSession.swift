@@ -67,7 +67,7 @@ final class AnimaImageGenerationSession: ImageGenerationSession, @unchecked Send
                     defer { permit?.release() }
                     // Without its kernels MLX exits the process instead of throwing.
                     try MLXKernelLibrary.requireForCurrentProcess()
-                    let loras = try ImageLoRALibrary.standard.resolve(options.loras)
+                    let loras = try ImageLoRALibrary.standard(.anima).resolve(options.loras)
                     let request = AnimaGenerationRequest(
                         prompt: options.prompt,
                         width: Int(options.width),

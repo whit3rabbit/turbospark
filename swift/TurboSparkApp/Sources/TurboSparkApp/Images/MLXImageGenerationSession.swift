@@ -134,7 +134,6 @@ final class MLXImageGenerationSession: ImageGenerationSession, @unchecked Sendab
             let token = UUID()
             let task = Task.detached(priority: .userInitiated) {
                 do {
-                    try ImageLoRAError.refuseLoRAs(in: options)
                     // Hold the native permit through producer completion, including
                     // cancellation drain, so served audio/text cannot overlap MLX.
                     var permit: NativeHeavyWorkPermit?
@@ -147,12 +146,13 @@ final class MLXImageGenerationSession: ImageGenerationSession, @unchecked Sendab
                     // Without its kernels MLX exits the process instead of throwing.
                     try MLXKernelLibrary.requireForCurrentProcess()
                     let modelSpec = try sourcePath.map {
-                        try MLXImageModelSnapshot.prepare(
+                        try ZImageSourceSnapshot.prepare(
                             sourcePath: $0,
                             modelID: modelID,
                             revision: revision
                         )
                     } ?? fallbackModelSpec
+                    let loras = try ImageLoRALibrary.standard(.zImage).resolve(options.loras)
                     let request = ZImageGenerationRequest(
                         prompt: options.prompt,
                         width: Int(options.width),
@@ -161,6 +161,7 @@ final class MLXImageGenerationSession: ImageGenerationSession, @unchecked Sendab
                         guidanceScale: 0,
                         seed: options.seed,
                         model: modelSpec,
+                        loras: loras,
                         runtimeOptions: ZImageRuntimeOptions(residencyPolicy: .warm)
                     )
                     let png = try await pipeline.generateToMemory(request) { progress in
@@ -223,165 +224,6 @@ final class MLXImageGenerationSession: ImageGenerationSession, @unchecked Sendab
             continuation.onTermination = { [weak self] reason in
                 if case .cancelled = reason { self?.cancel() }
             }
-        }
-    }
-}
-
-private enum MLXImageModelSnapshot {
-    private static let lock = NSLock()
-
-    static func prepare(sourcePath: String, modelID: String, revision: String) throws -> String {
-        let fm = FileManager.default
-        let source = URL(fileURLWithPath: sourcePath).resolvingSymlinksInPath().standardizedFileURL
-        let quantizeConfig = source.appendingPathComponent("quantize_config.json")
-        let quantizationManifest = source.appendingPathComponent("quantization.json")
-
-        if fm.fileExists(atPath: quantizationManifest.path) {
-            return source.path
-        }
-        // Curated MLX exports may declare quantization in component configs
-        // instead of a root manifest. Without a manifest the vendor loader
-        // applies packed tensors to dense layers and crashes during denoising.
-        let configs = [
-            quantizeConfig,
-            source.appendingPathComponent("transformer/config.json"),
-            source.appendingPathComponent("text_encoder/config.json")
-        ]
-        var resolved: (bits: Int, groupSize: Int)?
-        for config in configs where fm.fileExists(atPath: config.path) {
-            let data = try Data(contentsOf: config)
-            let document = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            guard let quantization = document?["quantization"] as? [String: Any] else { continue }
-            guard let bits = quantization["bits"] as? Int,
-                  let groupSize = quantization["group_size"] as? Int,
-                  (2...8).contains(bits), groupSize > 0 else {
-                throw MLXImageModelSnapshotError.invalidQuantizationConfig(config.path)
-            }
-            if let resolved, (resolved.bits != bits || resolved.groupSize != groupSize) {
-                throw MLXImageModelSnapshotError.invalidQuantizationConfig(config.path)
-            }
-            resolved = (bits, groupSize)
-        }
-        guard let resolved else { return source.path }
-
-        for component in ["transformer", "text_encoder", "vae", "tokenizer"] {
-            var isDirectory: ObjCBool = false
-            let componentPath = source.appendingPathComponent(component, isDirectory: true).path
-            guard fm.fileExists(atPath: componentPath, isDirectory: &isDirectory), isDirectory.boolValue else {
-                throw MLXImageModelSnapshotError.missingComponent(component, source.path)
-            }
-        }
-
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            throw MLXImageModelSnapshotError.cacheUnavailable
-        }
-        let snapshot = cache
-            .appendingPathComponent("TurboSpark", isDirectory: true)
-            .appendingPathComponent("ImageMLX", isDirectory: true)
-            .appendingPathComponent("\(safeComponent(modelID))-\(safeComponent(revision))", isDirectory: true)
-        try fm.createDirectory(at: snapshot, withIntermediateDirectories: true)
-
-        for component in ["transformer", "text_encoder", "vae", "tokenizer", "scheduler"] {
-            let sourceComponent = source.appendingPathComponent(component, isDirectory: true)
-            guard fm.fileExists(atPath: sourceComponent.path) else { continue }
-            try stageDirectory(
-                sourceComponent,
-                to: snapshot.appendingPathComponent(component, isDirectory: true),
-                fileManager: fm
-            )
-        }
-        try link(
-            source.appendingPathComponent("model_index.json").resolvingSymlinksInPath(),
-            to: snapshot.appendingPathComponent("model_index.json"),
-            fileManager: fm
-        )
-
-        let manifest: [String: Any] = [
-            "model_id": modelID,
-            "revision": revision,
-            "group_size": resolved.groupSize,
-            "bits": resolved.bits,
-            "mode": "affine",
-            "layers": []
-        ]
-        let manifestData = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
-        try manifestData.write(to: snapshot.appendingPathComponent("quantization.json"), options: .atomic)
-        return snapshot.path
-    }
-
-    private static func safeComponent(_ value: String) -> String {
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
-        let result = value.unicodeScalars.map { allowed.contains($0) ? String($0) : "-" }.joined()
-        return result.isEmpty ? "model" : result
-    }
-
-    private static func stageDirectory(_ source: URL, to destination: URL, fileManager: FileManager) throws {
-        if let attributes = try? fileManager.attributesOfItem(atPath: destination.path) {
-            if attributes[.type] as? FileAttributeType == .typeSymbolicLink {
-                try fileManager.removeItem(at: destination)
-            } else if attributes[.type] as? FileAttributeType != .typeDirectory {
-                throw MLXImageModelSnapshotError.cachePathOccupied(destination.path)
-            }
-        }
-        try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
-
-        // The upstream weight loader enumerates these directories, so keep them real and link each file.
-        for child in try fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) {
-            let resolvedChild = child.resolvingSymlinksInPath().standardizedFileURL
-            var isDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: resolvedChild.path, isDirectory: &isDirectory) else {
-                throw MLXImageModelSnapshotError.missingPath(child.path)
-            }
-            let destinationChild = destination.appendingPathComponent(child.lastPathComponent)
-            if isDirectory.boolValue {
-                try stageDirectory(resolvedChild, to: destinationChild, fileManager: fileManager)
-            } else {
-                try link(resolvedChild, to: destinationChild, fileManager: fileManager)
-            }
-        }
-    }
-
-    private static func link(_ source: URL, to destination: URL, fileManager: FileManager) throws {
-        guard fileManager.fileExists(atPath: source.path) else {
-            throw MLXImageModelSnapshotError.missingPath(source.path)
-        }
-        if let attributes = try? fileManager.attributesOfItem(atPath: destination.path) {
-            let resolvedSource = source.resolvingSymlinksInPath().standardizedFileURL
-            let resolvedDestination = destination.resolvingSymlinksInPath().standardizedFileURL
-            if resolvedSource == resolvedDestination {
-                return
-            }
-            guard attributes[.type] as? FileAttributeType == .typeSymbolicLink else {
-                throw MLXImageModelSnapshotError.cachePathOccupied(destination.path)
-            }
-            try fileManager.removeItem(at: destination)
-        }
-        try fileManager.createSymbolicLink(at: destination, withDestinationURL: source)
-    }
-}
-
-private enum MLXImageModelSnapshotError: LocalizedError {
-    case cacheUnavailable
-    case cachePathOccupied(String)
-    case invalidQuantizationConfig(String)
-    case missingComponent(String, String)
-    case missingPath(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .cacheUnavailable:
-            return "Could not locate the app cache for the MLX image model."
-        case .cachePathOccupied(let path):
-            return "The MLX model cache path is occupied by a non-symlink: \(path)"
-        case .invalidQuantizationConfig(let path):
-            return "Could not read the quantization settings from \(path)"
-        case .missingComponent(let component, let path):
-            return "The MLX model is missing its \(component) component: \(path)"
-        case .missingPath(let path):
-            return "The MLX model file or component is missing: \(path)"
         }
     }
 }

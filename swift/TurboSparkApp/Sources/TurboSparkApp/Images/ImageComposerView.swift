@@ -41,7 +41,7 @@ struct ImageComposerView: View {
 
                 enhanceStatus
                 controlRow
-                if model.imageModelTakesLoRAs && !model.imageLoRAs.isEmpty {
+                if !model.imageLoRAs.isEmpty {
                     ImageLoRARows(model: model)
                 }
             }
@@ -115,7 +115,7 @@ struct ImageComposerView: View {
         ImageStyleMenu(model: model)
             .appMenuAction(size: .small)
 
-        if model.imageModelTakesLoRAs {
+        if model.imageLoRAModel != nil {
             ImageLoRAMenu(model: model)
                 .appMenuAction(size: .small)
         }

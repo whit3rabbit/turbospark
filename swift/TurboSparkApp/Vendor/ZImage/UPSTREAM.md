@@ -17,6 +17,13 @@ It also carries warning-only edits with no behavior change (unmutated `var` to
 `QwenVisionAttention.swift`, `ZImageTimestepEmbedder.swift` and
 `ZImageTransformer2D.swift`.
 
+LoRAs are TurboSpark's own (`../ImageLoRA`), with the layer names in
+`ZImageLoRATable.swift`. The request's `loras` uses them. Upstream's `lora` and
+`Sources/ZImage/LoRA` stay untouched and unused: they skip layers that do not
+fit. For this, `capEmbedLinear` is a `@ModuleInfo`, the timestep embedder reads
+its weight type through a LoRA, and `ImageIO.imageData` takes a PNG note.
+`Weights/ZImageSourceSnapshot.swift` is also TurboSpark's own.
+
 Keep unrelated upstream changes out of this copy. To refresh it, copy the
 upstream `Sources/ZImage` tree at a pinned revision, then reapply and benchmark
 the patch before changing the pin.

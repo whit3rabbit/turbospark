@@ -32,7 +32,8 @@ struct ImageAPIPaneView: View {
             "prompt": "a red fox in a snowy forest", "size": "1024x1024", "n": 1
         ]
         // The names a client may send are only known here, so show a real one.
-        if model.serverImageAttachedModel?.family == "anima-turbo", let lora = shelf.entries.first {
+        let loraModel = model.serverImageAttachedModel.flatMap { ImageLoRAModel(modelID: $0.modelID) }
+        if let lora = shelf.entries(for: loraModel).first {
             value["loras"] = [["name": lora.name, "strength": 1]]
         }
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])

@@ -1,4 +1,4 @@
-//! Runs image models that only MLX can draw, through the
+//! Runs the image models and options that only MLX can draw, through the
 //! `turbospark-image-mlx` helper the macOS app ships.
 
 use std::ffi::OsString;
@@ -25,7 +25,7 @@ pub struct Lora {
     strength: f32,
 }
 
-/// The engine's limits (`AnimaLoRA` in swift/TurboSparkApp/Vendor/Anima).
+/// The engine's limits (`LoRAInput` in swift/TurboSparkApp/Vendor/ImageLoRA).
 const MAX_LORAS: usize = 8;
 const MAX_LORA_STRENGTH: f32 = 4.0;
 
@@ -83,13 +83,16 @@ pub struct MlxModel {
 
 impl MlxModel {
     /// `None` for any other model, and for one that cannot be read, which the
-    /// native path then reports.
-    pub fn find(model_arg: &str) -> Option<Self> {
+    /// native path then reports. Z-Image runs natively unless a LoRA is asked
+    /// for, which only the MLX engine applies.
+    pub fn find(model_arg: &str, loras: &[Lora]) -> Option<Self> {
         let install = catalog::resolve_image_arg(model_arg);
         let manifest = ImageManifest::load(&install).ok()?;
         let family = manifest.family();
-        if family != ImageFamily::AnimaTurbo {
-            return None;
+        match family {
+            ImageFamily::AnimaTurbo | ImageFamily::QwenImage21Turbo => {}
+            ImageFamily::ZImage if !loras.is_empty() => {}
+            _ => return None,
         }
         Some(Self {
             family,
@@ -97,6 +100,14 @@ impl MlxModel {
             install,
             revision: manifest.source.get("model_revision")?.as_str()?.to_string(),
         })
+    }
+
+    /// What each side must be a multiple of.
+    pub fn side_multiple(&self) -> u32 {
+        match self.family {
+            ImageFamily::QwenImage21Turbo => 32,
+            _ => 16,
+        }
     }
 
     /// Draws one image into `png`. The helper is stopped once
@@ -111,8 +122,13 @@ impl MlxModel {
         let source = retained_source_path(&self.install, &self.revision)
             .filter(|source| source.is_dir())
             .ok_or_else(|| {
+                // `turbospark pull` keeps only the native form of Z-Image.
+                let fix = match self.family {
+                    ImageFamily::ZImage => "delete it and install it in the TurboSpark app",
+                    _ => "delete that folder and pull the model again",
+                };
                 format!(
-                    "{} has no source weights, which {} runs from; delete that folder and pull the model again",
+                    "{} has no source weights, which drawing {} on MLX needs; {fix}",
                     self.install.display(),
                     self.family
                 )
@@ -210,6 +226,7 @@ fn helper_path() -> Result<PathBuf, String> {
         .map(|contents| contents.join("Helpers").join(HELPER))
         .find(|helper| helper.is_file())
         .ok_or_else(|| {
-            "this model needs the TurboSpark app (0.21 or newer) in /Applications".to_string()
+            "this needs the TurboSpark app in /Applications, in the same version as this command"
+                .to_string()
         })
 }

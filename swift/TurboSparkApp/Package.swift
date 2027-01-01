@@ -32,11 +32,14 @@ let package = Package(
     dependencies: [
         .package(path: "../TurboSpark"),
         openKindDependency,
+        .package(path: "Vendor/ImageLoRA"),
         .package(path: "Vendor/ZImage"),
         .package(path: "Vendor/QwenImage"),
         .package(path: "Vendor/Anima"),
         .package(path: "Vendor/Qwen3TTS"),
         .package(path: "Vendor/VoiceIsolatorMLX"),
+        // Already in the build through the packages above.
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.6.4"),
         .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.10.0"),
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", from: "2.4.0"),
         // Exact is safe from 2.7.1 on: the tag pins its own xcframework zip.
@@ -86,6 +89,7 @@ let package = Package(
                 "ComputerUseKit",
                 .product(name: "TurboSpark", package: "TurboSpark"),
                 .product(name: "OpenKind", package: openKindRevision == nil ? "openkind" : openKindIdentity),
+                .product(name: "ImageLoRAEngine", package: "imagelora"),
                 .product(name: "ZImage", package: "zimage"),
                 .product(name: "QwenImage", package: "qwenimage"),
                 .product(name: "Anima", package: "anima"),
@@ -180,7 +184,13 @@ let package = Package(
         // ships it as Contents/Helpers/turbospark-image-mlx.
         .executableTarget(
             name: "TurboSparkImageMLX",
-            dependencies: [.product(name: "Anima", package: "anima")],
+            dependencies: [
+                .product(name: "Anima", package: "anima"),
+                .product(name: "ImageLoRAEngine", package: "imagelora"),
+                .product(name: "Logging", package: "swift-log"),
+                .product(name: "QwenImage", package: "qwenimage"),
+                .product(name: "ZImage", package: "zimage")
+            ],
             exclude: ["EGM.md"]
         ),
         .executableTarget(
@@ -218,7 +228,7 @@ let package = Package(
                 "ComputerUseKit",
                 "DOMSnapshotFixtures",
                 .product(name: "TurboSpark", package: "TurboSpark"),
-                .product(name: "Anima", package: "anima"),
+                .product(name: "ImageLoRAEngine", package: "imagelora"),
                 .product(name: "VoiceIsolatorMLX", package: "voiceisolatormlx"),
                 .product(name: "SQLCipher", package: "SQLCipher.swift"),
                 .product(name: "Syntext", package: "syntext"),

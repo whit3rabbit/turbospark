@@ -37,5 +37,8 @@ First-cut scope, kept deliberately narrow and documented in
   at 1.0)
 - local snapshot directories only (no Hub download fallback)
 
+LoRAs come from `../ImageLoRA`, with the layer names in
+`QwenImageLoRATable.swift`.
+
 The `qwen-research` license of the upstream weights governs their use; this
 package contains no weights.

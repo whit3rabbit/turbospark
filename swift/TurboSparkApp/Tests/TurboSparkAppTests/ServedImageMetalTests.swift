@@ -52,14 +52,17 @@ final class ServedImageMetalTests: XCTestCase {
     func testLoRAByNameThroughHTTP() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let file = environment["TURBOSPARK_TEST_SERVED_LORA"], environment["TURBOSPARK_HOME"] != nil else {
-            throw XCTSkip("set TURBOSPARK_TEST_SERVED_LORA to an Anima LoRA and a scratch TURBOSPARK_HOME")
+            throw XCTSkip("set TURBOSPARK_TEST_SERVED_LORA to a LoRA and a scratch TURBOSPARK_HOME")
         }
-        let library = ImageLoRALibrary.standard
+        let kind = try ImageLoRAModel.model(for: URL(fileURLWithPath: file))
+        let library = ImageLoRALibrary.standard(kind)
         let name = try library.add(URL(fileURLWithPath: file))
         defer { library.entries().first { $0.name == name }.map { try? library.delete($0) } }
         let model = AppModel()
         defer { model.stopServer() }
-        let installed = try XCTUnwrap(model.imageModels.first { $0.family == "anima-turbo" })
+        let installed = try XCTUnwrap(model.imageModels.first {
+            ImageLoRAModel(modelID: $0.modelID) == kind
+        })
         model.serverAPIKeyInput = "served-image-test-key"
         await model.performServerStart(attachChat: false)
         let server = try XCTUnwrap(model.server)
@@ -80,7 +83,7 @@ final class ServedImageMetalTests: XCTestCase {
             request.setValue("Bearer served-image-test-key", forHTTPHeaderField: "authorization")
             request.setValue("application/json", forHTTPHeaderField: "content-type")
             request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "model": installed.alias, "prompt": "safe, a red fox in a snowy forest",
+                "model": installed.alias, "prompt": "a red fox in a snowy forest",
                 "size": "512x512", "seed": 7, "loras": loras
             ] as [String: Any])
             let (data, response) = try await URLSession.shared.data(for: request)

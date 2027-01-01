@@ -1,13 +1,34 @@
-import Anima
 import Foundation
+import ImageLoRAEngine
 import TurboSpark
 
 extension AppModel {
     /// The most LoRAs one image can use.
-    static let maximumImageLoRAs = AnimaLoRA.maximumCount
+    static let maximumImageLoRAs = LoRAInput.maximumCount
 
-    var imageModelTakesLoRAs: Bool {
-        selectedImageModel.map { ImageModelFamily.family(for: $0.modelID) } == "anima-turbo"
+    /// Nil when the selected model takes no LoRAs.
+    var imageLoRAModel: ImageLoRAModel? {
+        selectedImageModel.flatMap { ImageLoRAModel(modelID: $0.modelID) }
+    }
+
+    /// The selected model's LoRAs for the next image.
+    var imageLoRAs: [ImageLoRA] {
+        get { imageLoRAModel.flatMap { imageLoRASelections[$0] } ?? [] }
+        set { if let imageLoRAModel { imageLoRASelections[imageLoRAModel] = newValue } }
+    }
+
+    /// The model to select to make an image again, when its LoRAs belong to
+    /// one that is not selected.
+    func imageLoRAModelToSelect(for loras: [ImageLoRA]) -> ImageLoRAModel? {
+        guard !loras.isEmpty else { return nil }
+        let shelf = ImageLoRAShelf.shared
+        shelf.reload()
+        func has(_ model: ImageLoRAModel) -> Bool {
+            let names = Set(shelf.entries(for: model).map(\.name))
+            return loras.allSatisfy { names.contains($0.name) }
+        }
+        if let imageLoRAModel, has(imageLoRAModel) { return nil }
+        return ImageLoRAModel.allCases.first { $0 != imageLoRAModel && has($0) }
     }
 
     func setImageLoRA(_ name: String, on: Bool) {

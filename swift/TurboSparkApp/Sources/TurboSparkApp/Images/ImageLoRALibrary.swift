@@ -1,8 +1,45 @@
 import Anima
 import Foundation
+import ImageLoRAEngine
+import QwenImage
 import TurboSpark
+import ZImage
 
-/// The Anima LoRAs the user has imported: one folder of `.safetensors` files,
+/// The image models that can use LoRAs. A LoRA fits one of them only.
+enum ImageLoRAModel: String, CaseIterable, Sendable {
+    /// Also the name of the model's folder, so never change one.
+    case anima = "anima-turbo"
+    case qwenImage = "qwen-image-2.1"
+    case zImage = "z-image"
+
+    init?(modelID: String) {
+        switch ImageModelFamily.family(for: modelID) {
+        case "anima-turbo": self = .anima
+        // One architecture: the base model and Turbo take the same LoRAs.
+        case "qwen-image-2.1", "qwen-image-2.1-turbo": self = .qwenImage
+        case "z-image": self = .zImage
+        default: return nil
+        }
+    }
+
+    var table: LoRATable {
+        switch self {
+        case .anima: return .anima
+        case .qwenImage: return .qwenImage21
+        case .zImage: return .zImage
+        }
+    }
+
+    /// A product name, the same in every language.
+    var displayName: String { table.model }
+
+    /// The model a LoRA file was made for, from the layers it changes.
+    static func model(for file: URL) throws -> ImageLoRAModel {
+        allCases[try LoRATable.index(for: file, in: allCases.map(\.table))]
+    }
+}
+
+/// The LoRAs the user has imported for one model: one folder of `.safetensors` files,
 /// plus `library.json` for what the user wrote about them.
 ///
 /// The folder is the list, so a file deleted in Finder is simply gone. A LoRA
@@ -17,10 +54,12 @@ struct ImageLoRALibrary: Sendable {
     }
 
     struct Entry: Identifiable, Equatable, Sendable {
+        let model: ImageLoRAModel
         let name: String
         let url: URL
         var notes: Notes
-        var id: String { name }
+        /// Two models can each have a LoRA with one name.
+        var id: String { "\(model.rawValue)/\(name)" }
 
         var triggerWords: [String] {
             notes.triggers.split(separator: ",")
@@ -37,14 +76,16 @@ struct ImageLoRALibrary: Sendable {
         }
     }
 
+    let model: ImageLoRAModel
     let folder: URL
 
     /// Beside the models, so every profile and `TURBOSPARK_HOME` see one list.
-    static var standard: ImageLoRALibrary {
+    static func standard(_ model: ImageLoRAModel) -> ImageLoRALibrary {
         ImageLoRALibrary(
+            model: model,
             folder: URL(
                 fileURLWithPath: ModelStorageManager.defaultTurboSparkStoreRoot, isDirectory: true
-            ).appendingPathComponent("loras/anima-turbo", isDirectory: true))
+            ).appendingPathComponent("loras/\(model.rawValue)", isDirectory: true))
     }
 
     private var notesURL: URL { folder.appendingPathComponent("library.json") }
@@ -61,7 +102,7 @@ struct ImageLoRALibrary: Sendable {
             .filter { $0.pathExtension.lowercased() == "safetensors" }
             .map { url in
                 let name = url.deletingPathExtension().lastPathComponent
-                return Entry(name: name, url: url, notes: notes[name] ?? Notes())
+                return Entry(model: model, name: name, url: url, notes: notes[name] ?? Notes())
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -71,7 +112,7 @@ struct ImageLoRALibrary: Sendable {
         let files = FileManager.default
         // Resolved first, or a link would be copied instead of its file.
         let source = file.resolvingSymlinksInPath()
-        _ = try AnimaLoRASummary.read(source)
+        _ = try LoRASummary.read(source, table: model.table)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         // Copied under a hidden name, so a half-written file is never listed.
         let partial = folder.appendingPathComponent(".adding-\(UUID().uuidString).safetensors")
@@ -106,14 +147,14 @@ struct ImageLoRALibrary: Sendable {
 
     /// The engine's form of a request's LoRAs, or an error naming the first
     /// that is not here. Drawing without it would be a silently wrong image.
-    func resolve(_ loras: [ImageLoRA]) throws -> [AnimaLoRA] {
+    func resolve(_ loras: [ImageLoRA]) throws -> [LoRAInput] {
         guard !loras.isEmpty else { return [] }
         let known = entries()
         return try loras.map { lora in
             guard let entry = known.first(where: { $0.name == lora.name }) else {
                 throw ImageLoRAError.notImported(lora.name, available: known.map(\.name))
             }
-            return AnimaLoRA(url: entry.url, strength: lora.strength)
+            return LoRAInput(url: entry.url, strength: lora.strength)
         }
     }
 
@@ -136,26 +177,17 @@ struct ImageLoRALibrary: Sendable {
 
 enum ImageLoRAError: LocalizedError, Equatable {
     case notImported(String, available: [String])
-    case modelTakesNone
 
     var errorDescription: String? {
         switch self {
         case .notImported(let name, let available):
             let list = available.isEmpty ? "none" : available.joined(separator: ", ")
             return "No imported LoRA is named '\(name)'. Imported: \(list)."
-        case .modelTakesNone:
-            return "This image model cannot use LoRAs. Only Anima Turbo can."
         }
-    }
-
-    /// For every model but Anima, which would otherwise draw a plain image
-    /// and say nothing.
-    static func refuseLoRAs(in options: ImageGenerateOptions) throws {
-        guard options.loras.isEmpty else { throw modelTakesNone }
     }
 }
 
-/// The library as the views see it.
+/// Every model's library, as the views see them.
 @MainActor
 final class ImageLoRAShelf: ObservableObject {
     static let shared = ImageLoRAShelf()
@@ -164,29 +196,36 @@ final class ImageLoRAShelf: ObservableObject {
     @Published private(set) var adding = false
     @Published var failure: String?
 
-    private let library: () -> ImageLoRALibrary
+    private let library: @Sendable (ImageLoRAModel) -> ImageLoRALibrary
 
-    init(library: @escaping () -> ImageLoRALibrary = { .standard }) {
+    init(library: @escaping @Sendable (ImageLoRAModel) -> ImageLoRALibrary = { .standard($0) }) {
         self.library = library
         reload()
     }
 
-    func reload() { entries = library().entries() }
+    func reload() { entries = ImageLoRAModel.allCases.flatMap { library($0).entries() } }
 
+    func entries(for model: ImageLoRAModel?) -> [ImageLoRALibrary.Entry] {
+        entries.filter { $0.model == model }
+    }
+
+    /// Files it under the model it was made for, whichever one is selected.
     /// Off the main thread: a file on another disk is a real copy.
     func add(_ file: URL) async {
         guard !adding else { return }
         adding = true
         failure = nil
-        let library = library()
-        let result = await Task.detached { Result { try library.add(file) } }.value
+        let library = library
+        let result = await Task.detached {
+            Result { try library(ImageLoRAModel.model(for: file.resolvingSymlinksInPath())).add(file) }
+        }.value
         if case .failure(let error) = result { failure = error.localizedDescription }
         adding = false
         reload()
     }
 
-    func setNotes(_ notes: ImageLoRALibrary.Notes, for name: String) {
-        library().setNotes(notes, for: name)
+    func setNotes(_ notes: ImageLoRALibrary.Notes, for entry: ImageLoRALibrary.Entry) {
+        library(entry.model).setNotes(notes, for: entry.name)
         reload()
     }
 
@@ -194,7 +233,7 @@ final class ImageLoRAShelf: ObservableObject {
     func delete(_ entry: ImageLoRALibrary.Entry) -> Bool {
         defer { reload() }
         do {
-            try library().delete(entry)
+            try library(entry.model).delete(entry)
             return true
         } catch {
             failure = error.localizedDescription
