@@ -241,6 +241,8 @@ pub struct RealForwardRunner {
     /// Present for a `mistral_large5` install: three residual streams, the
     /// gated-DeltaProduct states and the indexer's key cache.
     pub(crate) real_mistral5: Option<crate::families::mistral5::RealMistral5State>,
+    /// `nemotron_h`'s state, set only on that family.
+    pub(crate) real_nemotron_h: Option<crate::families::nemotron_h::RealNemotronHState>,
     /// Present for a `gpt-oss` install (ROADMAP M5). Its own state rather
     /// than a flag on `real_llama` because all four of this architecture's
     /// differences are inside the layer: a YaRN frequency table, the

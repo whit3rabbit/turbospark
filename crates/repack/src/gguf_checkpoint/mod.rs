@@ -214,9 +214,19 @@ pub fn write_gguf_install_streamed_resumable(
     // layers, so position and checkpoint index coincided and the
     // distinction was invisible; a dense lead breaks it, because
     // `deepseek2`'s routed layers are `lead..num_layers` and its blob
-    // position 0 IS checkpoint layer 1. The runtime maps back with the
-    // same `num_dense_leading_layers` the manifest carries.
-    let lead = arch.num_dense_leading_layers as usize;
+    // position 0 IS checkpoint layer 1, and `nemotron_h`'s are spread through
+    // the trunk. The runtime maps back with the same `routed_layers`.
+    let routed_layers = arch.routed_layers();
+    if routed_layers.len() != plan.routed.len() {
+        return Err(GgufRepackError::ShapeMismatch {
+            tensor: "routed experts".to_string(),
+            detail: format!(
+                "{} layers carry them, the layer graph has {}",
+                plan.routed.len(),
+                routed_layers.len()
+            ),
+        });
+    }
     // Size alone cannot tell two sources apart (a re-upload or another
     // fine-tune at the same quant has identical shapes), so adoption also
     // needs a matching provenance record. See `resume`.
@@ -230,13 +240,12 @@ pub fn write_gguf_install_streamed_resumable(
         progress("no matching resume record; any leftover expert layers were discarded");
     }
     for (seq, layer) in plan.routed.keys().copied().enumerate() {
-        if layer != seq + lead {
+        if layer != routed_layers[seq] {
             return Err(GgufRepackError::ShapeMismatch {
                 tensor: format!("blk.{layer}"),
                 detail: format!(
-                    "routed layer {layer} is not blob position {seq} (dense lead {lead}): \
-                     a layer graph with routed tensors outside [lead, num_layers) needs a \
-                     walk that maps positions explicitly"
+                    "carries routed experts where the layer graph has them on layer {}",
+                    routed_layers[seq]
                 ),
             });
         }

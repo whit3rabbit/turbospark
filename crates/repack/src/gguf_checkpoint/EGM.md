@@ -18,10 +18,11 @@ The GGUF repack walk: takes a parsed `GgufHeader` plus a `RangeSource` and produ
 - `qwen4exp_tensor_is_transcoded` [transcode.rs:qwen4exp_tensor_is_transcoded]: whether Qwen4Exp converts a resident tensor to BF16 (shared with catalog probe)
 - `gguf_speculation` / `GgufSpeculation` [speculation.rs:gguf_speculation]: whether a dense `qwen35` file's install would speculate, from the header and `classify`, with the runtime gate's rules (`model_io::mtp_verify`); `None` for other families. Its per-tensor dtype prediction is held against the walk by `predicted_dtypes_match_the_walk`
 - Internal: `plan::classify`, `expert_stride`, `plan_one_layer`, `plan_one_layer_shape`, `layer_file_bytes` [plan.rs]; `resident_entries`, `transcode_f32` [transcode.rs]; `apply_source_convention(_bytes)` [conventions.rs]; `write_gguf_ngram_table` [ngram.rs]
+- Nemotron-H: resident Q4_0, Q5_0 and IQ4_NL matrices except the embedding are stored as Q8_0, same values (scale copied, integers widened); a type with no kernel is refused from the header [transcode.rs:nemotron_h_widens_to_q8_0] [transcode.rs:nemotron_h_type_refusal]
 
 ## Invariants
 - `DeepseekV4Flash` is refused for GGUF repack [mod.rs:write_gguf_install_streamed_resumable]
-- Blobs are numbered by position: routed layer must equal `seq + num_dense_leading_layers`, else refused [mod.rs:write_gguf_install_streamed_resumable]
+- Blobs are numbered by position: the routed layers found must be exactly `ArchConfig::routed_layers()`, in order, else refused [mod.rs:write_gguf_install_streamed_resumable]
 - Leftover `layer_NN.bin` is adopted only if provenance matches the stored record AND the file size equals the header-derived expected size [mod.rs:write_gguf_install_streamed_resumable] [plan.rs:layer_file_bytes]. On a provenance mismatch leftovers are deleted [resume.rs:prepare]; on a size mismatch with matching provenance the layer is rewritten, not deleted
 - Only a full 40-hex commit counts as a source identity; a branch name yields `None` and no resume [resume.rs:ResumeProvenance::new]
 - Blocks at or above `num_layers` (multi-token-prediction head) are never mapped into the trunk [plan.rs:head_block_index]. For dense `qwen35` only, block `num_layers` is ingested under `mtp.*` when it holds exactly the 15 mapped tensors, else it is ignored whole; deeper blocks and other families are ignored [plan.rs:classify] [gguf_names/qwen.rs:map_qwen_gdn_dense_mtp_head]

@@ -363,6 +363,7 @@ mod tests {
                     ModelFamily::Inkling2Loop
                         | ModelFamily::AceFlashLoop
                         | ModelFamily::MistralLarge5
+                        | ModelFamily::NemotronH
                         | ModelFamily::UnlimitedOcr2
                         | ModelFamily::Gemma2
                 ),

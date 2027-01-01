@@ -2402,6 +2402,21 @@ the model repository's SGLang patch):
 - **Not compared with a reference run.** Parity is against this repository's
   own f32 CPU reference, up to the target head.
 
+## Nemotron-H (`families/nemotron_h/`, `shaders/nemotron_h.metal`)
+
+Against mlx-lm's `nemotron_h` at `bd0c171d` and llama.cpp's `nemotron_h_moe`.
+Results on the real checkpoint are in `docs/NEMOTRON_H_PHASE0.md`.
+
+- **FP16 where the reference is BF16.** The Mamba-2 state, its parameters and
+  the router stay FP32.
+- **Two FP16 prescales.** The Mamba-2 read-out is stored times 2^-4 and the
+  shared expert squares its input times 2^-2. Peaks measured on the reference
+  chose both; neither is a proven bound.
+- **Routing is selected on the host.** Experts are streamed, so the ids are
+  read back anyway.
+- **GGUF Q4_0, Q5_0 and IQ4_NL matrices become Q8_0 at intake**, the embedding
+  excepted. The values are the same.
+
 ## Mistral Large 5 (`families/mistral5/`, `shaders/mistral5.metal`)
 
 Against oMLX's `patches/mistral_large5` (jundot/omlx#6567). Parity is

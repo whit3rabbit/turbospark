@@ -333,6 +333,9 @@ fn walk_mlx(
         ModelFamily::MistralLarge5 => {
             repack::parse_mistral_large5_config(&config_text).map_err(|e| e.to_string())
         }
+        ModelFamily::NemotronH => {
+            repack::parse_nemotron_h_config(&config_text).map_err(|e| e.to_string())
+        }
         other => Err(format!("{} has no safetensors intake here", other.as_str())),
     }?;
     enable_requested_vision(plan, family, &mut arch, &config_text)?;
@@ -404,6 +407,9 @@ fn walk_mlx(
             .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else if family == ModelFamily::MistralLarge5 {
         repack::parse_mistral_large5_quantization(&config_text)
+            .map_err(|e| format!("parsing the quantization block: {e}"))?
+    } else if family == ModelFamily::NemotronH {
+        repack::parse_nemotron_h_quantization(&config_text)
             .map_err(|e| format!("parsing the quantization block: {e}"))?
     } else if family == ModelFamily::MuseGlimmer {
         // Catalog intent has already decided the tower; a bytes-detected one
@@ -571,6 +577,13 @@ fn walk_mlx(
     if family == ModelFamily::Flint {
         for header in &mut headers {
             repack::canonicalize_flint_header(header).map_err(|e| e.to_string())?;
+        }
+    }
+
+    // `backbone.layers.N.mixer.*`, one container name for three layer kinds.
+    if family == ModelFamily::NemotronH {
+        for header in &mut headers {
+            repack::canonicalize_nemotron_h_header(header).map_err(|e| e.to_string())?;
         }
     }
 
@@ -852,7 +865,7 @@ fn walk_mlx(
         // No entry point of its own: the shared walk does all of this
         // family's work by `arch.family` (gateless blobs, FP32 parameters,
         // the skipped vision tower and MTP head).
-        ModelFamily::MistralLarge5 => {
+        ModelFamily::MistralLarge5 | ModelFamily::NemotronH => {
             repack::write_gemma4_install_streamed(dir, &arch, &model_id, &shards, &quant, report)
         }
         ModelFamily::Deepseek2 => repack::write_deepseek_vl2_install_streamed(

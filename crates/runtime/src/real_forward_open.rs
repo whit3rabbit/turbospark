@@ -235,6 +235,10 @@ impl RealForwardRunner {
                     // wide-residual logits, `A_log`, `dt_bias`), each read by
                     // name and checked at build (`families/mistral5/state.rs`).
                     && !(expecting.family == model_io::ModelFamily::MistralLarge5 && e.dtype == 3)
+                    // `nemotron_h`'s FP32 router, selection bias and Mamba-2
+                    // scalars, each read by name and checked at build
+                    // (`families/nemotron_h/state.rs`).
+                    && !(expecting.family == model_io::ModelFamily::NemotronH && e.dtype == 3)
                     // A LookAtMyQuant Inkling install: tag 36 entries and the
                     // FP16 trellis LUTs under `lamq.lut.`, each read by name
                     // and checked at build (`families/inkling2/lamq.rs`).
@@ -379,8 +383,15 @@ impl RealForwardRunner {
         {
             // Inkling's blobs (an outer-scale record, then NVFP4 or MXFP8
             // rows) are read by `gpu::moe_inkling2`, not the GGUF or affine
-            // pairs, so its state builds its own offsets and blob buffer.
-            Some(_) if expecting.family == model_io::ModelFamily::Inkling2Loop => {
+            // pairs, so its state builds its own offsets and blob buffer. So
+            // does `nemotron_h`'s, for gateless blobs whose block type differs
+            // by layer.
+            Some(_)
+                if matches!(
+                    expecting.family,
+                    model_io::ModelFamily::Inkling2Loop | model_io::ModelFamily::NemotronH
+                ) =>
+            {
                 (Vec::new(), Vec::new(), None, Vec::new())
             }
             // Gateless blobs (`up`, `down`), which the generic layout reader
@@ -480,6 +491,7 @@ impl RealForwardRunner {
             real_flint: None,
             real_inkling2: None,
             real_mistral5: None,
+            real_nemotron_h: None,
             real_gpt_oss: None,
             real_muse: None,
             real_qwen4: None,
@@ -768,6 +780,19 @@ impl RealForwardRunner {
                     PACKED_LAYOUT_MAX_BYTES,
                 )?;
             }
+            // Its own flow (`families/nemotron_h/`): one mixer a layer, which
+            // is Mamba-2, NoPE attention, or a gateless MoE.
+            model_io::ModelFamily::NemotronH => {
+                runner.real_nemotron_h =
+                    Some(crate::families::nemotron_h::RealNemotronHState::build(
+                        &mut runner.context,
+                        &runner.weights,
+                        &runner.index,
+                        &runner.arch,
+                        &runner.install_dir,
+                        runner.expert_cache_slots,
+                    )?);
+            }
             // Its own flow (`families/inkling2/`): 48 layer applications per
             // token over 24 physical layers, so it owns its KV and conv state
             // per cache slot and uses the shared manager for the position.
@@ -954,6 +979,13 @@ impl RealForwardRunner {
                 "--session-slots > 1 is not supported for mistral_large5: the gated \
                  DeltaProduct states and indexer keys are not swapped between slots \
                  (families/mistral5/state.rs)"
+                    .to_string(),
+            ));
+        }
+        if session_slots > 1 && runner.real_nemotron_h.is_some() {
+            return Err(RealForwardError::Unsupported(
+                "--session-slots > 1 is not supported for nemotron_h: the Mamba-2 states are \
+                 not swapped between slots (families/nemotron_h/state.rs)"
                     .to_string(),
             ));
         }

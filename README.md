@@ -217,6 +217,8 @@ The process peak is measured `phys_footprint` on a 36 GB M4 Max with 16 expert-c
 | Flint 40B-A2.5B (`flint`) | INT4 core, 3-bit routed experts | MLX | ~18.6 GB | - |
 | Flint 40B-A2.5B, trained build (`flint-int4`) | INT4 (group 64) | MLX | ~23.5 GB | - |
 | NemoChonk Nano 95B-A7B Preview (`nemochonk-nano`) | MXFP4 experts (group 32), INT8 core | MLX | ~55 GB | ~1.9 GB @ 8k ctx; ~3.5 GB at the default 32 slots |
+| Nemotron Labs Cascade 3 30B-A3B (`nemotron-cascade3`) | INT4 (group 64) | MLX | ~18 GB | ~2.4 GB @ 8k ctx |
+| Nemotron Labs Cascade 3 30B-A3B (`nemotron-cascade3-q4km`) | Q4_K_M | GGUF | ~25 GB | - |
 | Unlimited-OCR-2, OCR only (`unlimited-ocr-2-4bit`) | INT4 language model, FP16 towers | MLX | ~2.5 GB | - |
 | Qwen3.8-Flash-Next REAP-288 | INT4 | MLX | ~74 GB | ~2.5 GB @ 2k ctx |
 | Qwen3.8-Flash-Next Swift-1.5 (`qwen4exp-swift-iq2-xs`) | IQ2_XS | GGUF | ~69 GB reserve | ~1.60 GiB @ 2k ctx |

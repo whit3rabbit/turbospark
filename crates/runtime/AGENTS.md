@@ -114,6 +114,15 @@ policy.
   Decode and prefill both commit a layer's mixer after its router and read
   experts while it runs, so hold that pass with `waiting_on_drop`: an error
   must not let a reset race the recurrent state it is writing.
+- `nemotron_h` (`families/nemotron_h/`) runs decode and chunked prefill through
+  one driver, and both must give the same bits. Its attention has NO positional
+  encoding although the config and the GGUF carry rope keys, its Mamba-2 gate
+  multiplies before the group norm, and its router selects on score plus bias
+  but weighs by the unbiased score. All three are fluent when wrong. The
+  recurrent state has no snapshot: a prompt that does not extend the last one
+  is reread, and a failed pass needs a reset. Parity is
+  `tests/real_forward_nemotron_h.rs`, on MLX and GGUF synthetic installs. See
+  `docs/NEMOTRON_H_PHASE0.md`.
 - The ANE+Steel prefill split (`families/qwen/ane_split.rs`) is opt-in twice:
   cargo feature `ane-prefill` and `TURBOSPARK_ANE_PREFILL` (or via FFI/Swift
   `AnePrefillMode`). When set to `Auto`, it activates on Apple Silicon M4+ /

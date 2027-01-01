@@ -285,6 +285,9 @@ pub(crate) fn apply_source_convention(
         }
         return Ok(());
     }
+    if arch.family == ModelFamily::NemotronH && canonical.ends_with("mamba.A_log") {
+        return restore_a_log(name, values);
+    }
     let Some(axis) = v_head_axis(name, canonical, arch)? else {
         return Ok(());
     };
@@ -333,16 +336,25 @@ pub(crate) fn apply_source_convention(
     }
 
     if canonical.ends_with("linear_attn.A_log") {
-        for v in values.iter_mut() {
-            if !v.is_finite() || *v >= 0.0 {
-                return Err(shape_err(format!(
-                    "ssm_a holds -exp(A_log) and must be finite and negative, found {v}"
-                )));
-            }
-            *v = (-*v).ln();
-        }
+        restore_a_log(name, values)?;
     }
     restore_grouped_v_heads(values, base, span, layout);
+    Ok(())
+}
+
+/// llama.cpp stores `ssm_a` as `-exp(A_log)`.
+fn restore_a_log(name: &str, values: &mut [f32]) -> Result<(), GgufRepackError> {
+    for v in values.iter_mut() {
+        if !v.is_finite() || *v >= 0.0 {
+            return Err(GgufRepackError::ShapeMismatch {
+                tensor: name.to_string(),
+                detail: format!(
+                    "ssm_a holds -exp(A_log) and must be finite and negative, found {v}"
+                ),
+            });
+        }
+        *v = (-*v).ln();
+    }
     Ok(())
 }
 

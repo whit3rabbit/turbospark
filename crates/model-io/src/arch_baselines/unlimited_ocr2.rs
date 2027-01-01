@@ -72,6 +72,7 @@ pub fn unlimited_ocr2_12l() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
         dense_lead_intermediate_size: 6848,
         num_dense_leading_layers: 1,

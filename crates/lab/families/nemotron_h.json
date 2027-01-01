@@ -1,0 +1,35 @@
+{
+  "schema": "turbospark.lab.family/1",
+  "family": "nemotron_h",
+  "kind": "text",
+  "title": "Nemotron-H (Cascade 3 30B-A3B): Mamba-2, NoPE attention and gateless MoE layers, streamed",
+  "flow": "nemotron_h",
+  "installs": [],
+  "recommended": [],
+  "sweeps": [
+    {
+      "id": "slots",
+      "description": "expert cache slots per MoE layer (bit-exact)",
+      "when": ["moe"],
+      "metric": "decode_tok_s",
+      "exactness": "bit_exact",
+      "workload": {
+        "prompts": [{"protocol": "medium-review"}],
+        "decode_tokens": 96,
+        "prefill_chunk": 1024
+      },
+      "baseline": "s16@16/streamed",
+      "candidates": ["s8@8/streamed", "s32@32/streamed", "s64@64/streamed"]
+    }
+  ],
+  "findings": [],
+  "open_questions": [
+    "whether reading experts beside the next layer's work pays on decode, as it did on mistral_large5",
+    "the prefill chunk size: 1,024 is copied from mistral_large5 and has no paired sweep here"
+  ],
+  "traps": [
+    "attention has no positional encoding although the config carries rope_theta",
+    "the Mamba-2 state has no snapshot: only a prompt that extends the last one reuses its prefix"
+  ],
+  "docs": ["docs/NEMOTRON_H_PHASE0.md"]
+}

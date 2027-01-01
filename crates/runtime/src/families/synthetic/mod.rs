@@ -117,6 +117,9 @@ impl RealForwardRunner {
         if self.real_mistral5.is_some() {
             return self.produce_real_mistral5(token, position, logits);
         }
+        if self.real_nemotron_h.is_some() {
+            return self.run_nemotron_h(&[token], position, logits);
+        }
         if self.real_muse.is_some() {
             return self.produce_real_muse(token, position, logits);
         }

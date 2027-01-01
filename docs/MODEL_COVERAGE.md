@@ -43,7 +43,7 @@ https://huggingface.co/api/models?pipeline_tag=text-generation&sort=trendingScor
 | Family runs, only from another format | ~6 | gpt-oss 20B/120B (GGUF only), Qwen3-30B-A3B and Qwen3-Coder-30B-A3B (HF `qwen3_moe` unregistered, GGUF runs), Mistral-7B, TinyLlama (GGUF only) |
 | Supported family, unsupported HF quant | ~16 | AWQ (9), NVFP4 modelopt (6), FP8, bitsandbytes |
 | Llama flow at RMS epsilon 1e-6, refused in every format | 1 | dolphin-2.9.1-yi-1.5-34b |
-| Unsupported family | ~38 | Llama 3.x HF (7), gpt2/opt/pythia (6), Nemotron-H (6), DeepSeek V3/R1/V3.2/V4 (6), GLM 4.5/4.7/5/5.3 (5), LFM2 (3), MiniMax M2.5, Hy3 |
+| Unsupported family | ~38 | Llama 3.x HF (7), gpt2/opt/pythia (6), Nemotron-H (6), DeepSeek V3/R1/V3.2/V4 (6), GLM 4.5/4.7/5/5.3 (5), LFM2 (3), MiniMax M2.5, Hy3. Nemotron-H has since been added for its sparse hybrid only |
 
 GGUF quant types are effectively fully covered. Every type found in the 53
 GGUF repos on both lists (Q2_K to Q8_0, IQ1_S to IQ4_XS, the Unsloth UD-*
@@ -93,7 +93,7 @@ One intake feature per row covers every model in it.
 | Family | Models | Params | Tier | Closest existing path | Work |
 | --- | --- | --- | --- | --- | --- |
 | `lfm2` / `lfm2moe` | LFM2.5-24B-A2B (HF and 3 GGUF repos) | 24 B, 2 B active | 36 GB | lfm3 short-conv state plus MoE routing. A different layer graph from lfm3 (no SWA, no sandwich norms, no output gate) | medium |
-| `nemotron_h` (Mamba2 hybrid) | Nemotron-3-Nano-4B, lumi-4b, Nano-30B-A3B, 3.5-Lightning-30B-A3B | 4-32 B | 16-36 GB | GDN recurrent state in the qwen flow; the scan differs | large |
+| `nemotron_h`, dense variants | Nemotron-3-Nano-4B, lumi-4b | 4 B | 16 GB | the `nemotron_h` flow, which runs Cascade 3 30B-A3B (`docs/NEMOTRON_H_PHASE0.md`) and refuses dense `-` layers by name. Nano-30B-A3B and 3.5-Lightning-30B-A3B share its architecture string; neither has been probed or run | small-medium |
 | `glm4_moe_lite` | GLM-4.7-Flash and finetunes | 31 B, 3 B active | 36 GB | deepseek2 MLA flow plus the four ROADMAP P2.4 descopes | medium-large |
 | `gemma2` | gemma-2-9b-it | 9.2 B | 16 GB | gemma4 dense (softcap, alternating SWA) | medium |
 | `maxwell_moe` | Maxwell-V1-Flash (HF and GGUF) | 36 B | 36 GB | needs a Phase 0 | unknown |
@@ -105,7 +105,7 @@ One intake feature per row covers every model in it.
 
 - gpt-oss-120b (117 B, MXFP4). The GGUF route already runs; HF intake is the A-row gap.
 - GLM-4.5-Air (`glm4_moe`, 110 B).
-- Nemotron-3-Super-120B-A12B (`nemotron_h`).
+- Nemotron-3-Super-120B-A12B (`nemotron_h`): latent MoE, which the flow refuses by name.
 - Ornith-1.5-122B GGUF: supported, memory is the only limit.
 
 ### Out of reach on any Mac
@@ -175,5 +175,6 @@ The HF path of the same class is closed: `qwen2_config.rs` and the Qwen
    entries, all alternate builds of families that run.
 3. HF `qwen3_moe` intake.
 4. `lfm2` / `lfm2moe`.
-5. `nemotron_h`.
+5. `nemotron_h`: done for the sparse hybrid. Dense layers and latent MoE are
+   left.
 6. GLM-4.7-Flash.

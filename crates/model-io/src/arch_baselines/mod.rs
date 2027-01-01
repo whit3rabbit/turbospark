@@ -16,6 +16,7 @@ mod llama;
 mod minimax;
 mod mistral5;
 mod muse_glimmer;
+mod nemotron_h;
 mod qwen;
 mod spark;
 mod unlimited_ocr2;
@@ -34,6 +35,7 @@ pub use llama::mixtral_8x7b;
 pub use minimax::minimax_m2;
 pub use mistral5::{mistral5_layer_pattern, mistral5_nano_95b_a7b, MISTRAL5_NANO_PATTERN};
 pub use muse_glimmer::{muse_glimmer_30b, muse_glimmer_layer_mask};
+pub use nemotron_h::{nemotron_h_30b_a3b, nemotron_h_layer_mask, NEMOTRON_H_30B_PATTERN};
 pub use qwen::{
     qwen2_5_7b, qwen3_30b_a3b, qwen3_4b, qwen3_vl_4b, qwen4_exp_125b_a6b, qwen_gdn_dense_27b,
     qwen_gdn_moe_35b_a3b,
@@ -69,6 +71,7 @@ pub fn known_architecture(family: ModelFamily) -> ArchConfig {
         ModelFamily::Gemma2 => gemma2_2b(),
         ModelFamily::MistralLarge5 => mistral5_nano_95b_a7b(),
         ModelFamily::AceFlashLoop => ace_flash_lm(),
+        ModelFamily::NemotronH => nemotron_h_30b_a3b(),
     }
 }
 
@@ -98,5 +101,6 @@ pub fn all_known_architectures() -> Vec<ArchConfig> {
         gemma2_2b(),
         mistral5_nano_95b_a7b(),
         ace_flash_lm(),
+        nemotron_h_30b_a3b(),
     ]
 }

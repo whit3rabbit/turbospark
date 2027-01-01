@@ -110,7 +110,17 @@ pub fn classify<'a>(
             ));
             continue;
         }
-        match map_gguf_name(name, family)? {
+        let mapping = map_gguf_name(name, family)?;
+        if family == ModelFamily::NemotronH {
+            let ggml_type = header.tensors[name].ggml_type;
+            if let Some(detail) = super::transcode::nemotron_h_type_refusal(&mapping, ggml_type) {
+                return Err(GgufRepackError::ShapeMismatch {
+                    tensor: name.to_string(),
+                    detail,
+                });
+            }
+        }
+        match mapping {
             GgufMapping::Resident(canonical) => {
                 if family == ModelFamily::MiniMaxM2
                     && (canonical.ends_with(".mlp.gate.weight")

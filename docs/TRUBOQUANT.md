@@ -693,7 +693,7 @@ format passed, 4-bit included, so it would not have seen the error measured here
 `model_io::kv_quant_family_refusal` is the one list. The open refuses with it
 and the FFI reports it (`kvQuantSupported`):
 
-- `inkling2_loop`, `mistral_large5`: their attention does not read the
+- `inkling2_loop`, `mistral_large5`, `nemotron_h`: their attention does not read the
   quantized cache. The FFI used to report `mistral_large5` as supported.
 - `unlimited_ocr2`: it writes and reads FP16 rows at slots `--kv-bits` had
   sized for packed rows, with no refusal before 2026-12-19. Found by reading

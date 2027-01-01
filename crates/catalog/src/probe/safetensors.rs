@@ -123,6 +123,9 @@ pub fn evaluate_config(
         ModelFamily::MistralLarge5 => {
             repack::parse_mistral_large5_config(config_text).map_err(|e| e.to_string())
         }
+        ModelFamily::NemotronH => {
+            repack::parse_nemotron_h_config(config_text).map_err(|e| e.to_string())
+        }
         other => Err(format!(
             "model_type resolves to {}, whose safetensors intake is not wired here; \
              this port installs that family from GGUF instead",
@@ -255,6 +258,8 @@ pub fn evaluate_config(
         repack::parse_qwen_gdn_dense_quantization(config_text)
     } else if family == ModelFamily::MistralLarge5 {
         repack::parse_mistral_large5_quantization(config_text)
+    } else if family == ModelFamily::NemotronH {
+        repack::parse_nemotron_h_quantization(config_text)
     } else if family == ModelFamily::MuseGlimmer {
         // What a `--repo` pull installs: the text trunk, with the tower's own
         // overrides set aside when the tower is quantized (below).
@@ -358,7 +363,9 @@ fn mlx_expert_stride(
     }
     let layer = format!("layers.{}.", arch.routed_layers().first()?);
     let routed = |name: &str| {
-        (name.contains(".mlp.switch_mlp.") || name.contains(".experts.switch_glu."))
+        [".mlp.switch_mlp.", ".mixer.switch_mlp.", ".experts.switch_glu."]
+            .iter()
+            .any(|marker| name.contains(marker))
             && name.contains(&layer)
             // An MTP head numbers its own layers from 0.
             && !name.contains("mtp.")

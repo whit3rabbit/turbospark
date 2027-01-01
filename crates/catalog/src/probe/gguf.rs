@@ -261,8 +261,8 @@ fn type_shares(header: &repack::GgufHeader, family: model_io::ModelFamily) -> Ve
     shares
 }
 
-/// Bytes of ONE routed expert, from the first routed layer's `ffn_*_exps`
-/// tensors (layer 0 has none when the model leads with dense layers).
+/// Bytes of ONE routed expert, from the widest routed layer's `ffn_*_exps`
+/// tensors: one stride serves every layer, and a mixed file's layers differ.
 ///
 /// This is the number Gotcha 36 is about, and it is one multiplication off
 /// the header rather than something a download has to reveal.
@@ -270,14 +270,22 @@ fn gguf_expert_stride(header: &repack::GgufHeader, arch: &ArchConfig) -> Option<
     if arch.num_experts <= 0 {
         return None;
     }
-    let layer = format!("blk.{}.", arch.routed_layers().first()?);
-    let mut total = 0u64;
+    // Trunk layers only: a draft head's experts have a stride of their own.
+    let mut layers: std::collections::BTreeMap<String, u64> = arch
+        .routed_layers()
+        .iter()
+        .map(|l| (format!("blk.{l}"), 0))
+        .collect();
     for (name, info) in &header.tensors {
-        if name.starts_with(&layer) && name.contains("_exps") {
-            total = total.checked_add(info.byte_size(name).ok()?)?;
+        let Some((layer, _)) = name.split_once(".ffn_").filter(|_| name.contains("_exps")) else {
+            continue;
+        };
+        if let Some(total) = layers.get_mut(layer) {
+            *total = total.checked_add(info.byte_size(name).ok()?)?;
         }
     }
-    (total > 0).then(|| total / arch.num_experts as u64)
+    let widest = layers.into_values().max()?;
+    (widest > 0).then(|| widest / arch.num_experts as u64)
 }
 
 #[cfg(test)]

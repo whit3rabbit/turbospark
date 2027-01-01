@@ -1,7 +1,7 @@
 use super::family::ModelFamily;
 use super::sub_configs::{
-    CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig, Mistral5Config,
-    MlaConfig, PleConfig, RopeScalingConfig, VisionConfig, ML5_FFN_MOE,
+    CompressedAttentionConfig, HyperConnectionConfig, LinearAttentionConfig, Mamba2Config,
+    Mistral5Config, MlaConfig, PleConfig, RopeScalingConfig, VisionConfig, ML5_FFN_MOE,
 };
 
 /// `full_attention_layer_mask` values: 0 = sliding-window attention, 1 =
@@ -13,7 +13,10 @@ use super::sub_configs::{
 /// (`mistral_large5`; GDN with `mistral5.num_householder` delta steps per
 /// token). 7 is its own code rather than 2 because the GDP conv width and
 /// projection split depend on the Householder count: a GDN helper reading
-/// code 2 would size it wrong, where an unknown code is refused.
+/// code 2 would size it wrong, where an unknown code is refused. 8 =
+/// Mamba-2 (`nemotron_h`; no KV, fixed state and conv tail sized by
+/// [`ArchConfig::mamba2`]), 9 = no mixer at all: the layer is its FFN
+/// (`nemotron_h`'s MoE layers, which hold no per-sequence state).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArchConfig {
     /// Model hidden dimension size.
@@ -160,6 +163,10 @@ pub struct ArchConfig {
     /// Gemma value, for the reason [`Self::vision`] states (AGENTS.md Gotcha
     /// 24). `build_manifest_json` writes it unconditionally.
     pub mistral5: Mistral5Config,
+    /// Mamba-2 geometry of mask-8 layers (`nemotron_h`), or
+    /// [`Mamba2Config::NONE`]. Resolved explicitly to `NONE` when the
+    /// manifest omits it, for the reason [`Self::vision`] states.
+    pub mamba2: Mamba2Config,
 }
 
 impl ArchConfig {
@@ -268,11 +275,21 @@ impl ArchConfig {
     pub fn has_gdp_layers(&self) -> bool {
         self.full_attention_layer_mask.contains(&7)
     }
+    /// Returns true if layer at index runs Mamba-2 (mask 8).
+    pub fn layer_is_mamba2(&self, layer: usize) -> bool {
+        self.full_attention_layer_mask[layer] == 8
+    }
+    /// Returns true if layer at index has no mixer, only an FFN (mask 9).
+    pub fn layer_is_ffn_only(&self, layer: usize) -> bool {
+        self.full_attention_layer_mask[layer] == 9
+    }
     /// Layer indices that own a routed-expert blob file, in file order.
     ///
     /// Every family but `mistral_large5` routes every layer from the dense
     /// lead on. `mistral_large5` interleaves dense and FFN-less layers with
     /// MoE ones, so its routed layers come from `mistral5.ffn_layer_kinds`.
+    /// `nemotron_h` gives each layer one job, so its routed layers are the
+    /// mixer-less ones (mask 9).
     /// The blob writer, the layout and the runtime all index blob files by
     /// position in THIS list, so they cannot disagree about which layer a
     /// file belongs to.
@@ -284,6 +301,15 @@ impl ArchConfig {
                 .iter()
                 .enumerate()
                 .filter(|(_, &k)| k == ML5_FFN_MOE)
+                .map(|(i, _)| i)
+                .collect();
+        }
+        if self.mamba2.is_active() {
+            return self
+                .full_attention_layer_mask
+                .iter()
+                .enumerate()
+                .filter(|(_, &k)| k == 9)
                 .map(|(i, _)| i)
                 .collect();
         }

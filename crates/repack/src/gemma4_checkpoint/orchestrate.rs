@@ -584,7 +584,10 @@ fn read_one_resident_entry(
             super::narrow::quantize_gating_matrix_int8(shards, name, &t.dtype, (rows, cols))?,
             Vec::new(),
         ))
-    } else if arch.family == ModelFamily::MistralLarge5 && is_mistral5_fp32_tensor(name) {
+    } else if (arch.family == ModelFamily::MistralLarge5 && is_mistral5_fp32_tensor(name))
+        || (arch.family == ModelFamily::NemotronH
+            && crate::nemotron_h_config::is_nemotron_h_fp32_tensor(name))
+    {
         // Kept exact. `router_biases` is added to sigmoid scores before the
         // top-k, and on the published checkpoint every one of its values
         // loses bits in BF16, enough to flip a near tie. Its siblings

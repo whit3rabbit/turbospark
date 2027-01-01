@@ -29,6 +29,8 @@
     "muse-glimmer1.5": "museglimmer-1.5",
     "muse-glimmer1.5:30b": "museglimmer-1.5",
     "muse-glimmer1.5:30b-optiq": "museglimmer-1.5-optiq",
+    "nemotron-cascade3:30b": "nemotron-cascade3",
+    "nemotron-cascade3:30b-q4": "nemotron-cascade3-q4km",
     "ornith": "ornith35b",
     "ornith:35b": "ornith35b",
     "ornith:35b-q8": "ornith35b-gguf",

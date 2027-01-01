@@ -123,6 +123,7 @@ pub fn mistral5_nano_95b_a7b() -> ArchConfig {
             index_head_dim: 128,
             index_top_k: 2048,
         },
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }

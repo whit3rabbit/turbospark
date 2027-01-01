@@ -71,6 +71,7 @@ pub fn gemma4_26b_a4b() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }
@@ -136,6 +137,7 @@ pub fn gemma4_12b_dense() -> ArchConfig {
         short_conv_kernel_size: 0,
         rope_freq_factors: Vec::new(),
         mistral5: crate::Mistral5Config::NONE,
+        mamba2: crate::Mamba2Config::NONE,
         ple: PleConfig::NONE,
     }
 }

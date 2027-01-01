@@ -179,6 +179,14 @@ impl RealForwardRunner {
             );
             return;
         }
+        if self.real_nemotron_h.is_some() {
+            assert_eq!(
+                point.position,
+                self.kv.position(),
+                "a nemotron_h rollback cannot undo a token: its recurrent state has no snapshot"
+            );
+            return;
+        }
         assert!(
             point.position <= self.kv.position(),
             "rollback target is ahead of the cursor"
@@ -251,7 +259,9 @@ impl RealForwardRunner {
         if point.position > self.kv.position() {
             return false;
         }
-        if self.real_mistral5.is_some() && point.position != self.kv.position() {
+        if (self.real_mistral5.is_some() || self.real_nemotron_h.is_some())
+            && point.position != self.kv.position()
+        {
             return false;
         }
         if point.unsnapshotted && self.unsnapshotted_checkpoint_tainted {
@@ -270,6 +280,12 @@ impl RealForwardRunner {
         if self.real_mistral5.is_some() && point.position != self.kv.position() {
             return Err(
                 "mistral_large5 cannot roll a token back: its recurrent state has no snapshot"
+                    .to_string(),
+            );
+        }
+        if self.real_nemotron_h.is_some() && point.position != self.kv.position() {
+            return Err(
+                "nemotron_h cannot roll a token back: its recurrent state has no snapshot"
                     .to_string(),
             );
         }

@@ -496,6 +496,8 @@ pub fn family_dispatches_steering(family: model_io::ModelFamily) -> bool {
         // Its three wide-residual streams pose `qwen4_exp`'s question (a
         // gated write into several streams), and the flow has no hook.
         F::MistralLarge5 => false,
+        // One-stream residual adds, but the flow has no hook yet.
+        F::NemotronH => false,
         // It runs the qwen flow, but a layer runs more than once per token,
         // so a direction indexed by layer does not name one place.
         F::AceFlashLoop => false,

@@ -727,7 +727,10 @@ pub fn routed_marker(family: ModelFamily) -> &'static str {
         | ModelFamily::UnlimitedOcr2
         // `mistral_large5` stacks its experts the same way, but with TWO
         // planes and no gate: `mlp.switch_mlp.{w1,w2}` [512, ...].
-        | ModelFamily::MistralLarge5 => ".mlp.switch_mlp.",
+        | ModelFamily::MistralLarge5
+        // `nemotron_h`'s `mixer.switch_mlp.{fc1,fc2}`, renamed to `up_proj`
+        // and `down_proj` (`canonicalize_nemotron_h_header`).
+        | ModelFamily::NemotronH => ".mlp.switch_mlp.",
         // `inkling2_loop` does not go through this classifier: its experts are
         // one stacked tensor per projection (`mlp.experts.w13_weight`), which
         // its own repack splits into blobs. A marker that matches nothing is

@@ -244,6 +244,17 @@ pub struct ManifestArch {
     pub ml5_index_head_dim: Option<i64>,
     #[serde(default)]
     pub ml5_index_top_k: Option<i64>,
+    /// `nemotron_h` (`Mamba2Config`). Absent means `Mamba2Config::NONE`.
+    #[serde(default)]
+    pub mamba2_num_heads: Option<i64>,
+    #[serde(default)]
+    pub mamba2_head_dim: Option<i64>,
+    #[serde(default)]
+    pub mamba2_state_size: Option<i64>,
+    #[serde(default)]
+    pub mamba2_num_groups: Option<i64>,
+    #[serde(default)]
+    pub mamba2_conv_kernel_size: Option<i64>,
     /// Per-pair rope divisors (`ArchConfig::rope_freq_factors`). Absent
     /// means none. Written only when non-empty, alongside manifest minor 2.
     #[serde(default)]

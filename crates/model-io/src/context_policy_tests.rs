@@ -1247,3 +1247,14 @@ fn a_floor_missed_because_of_the_cap_blames_the_cap() {
         assert_eq!(floor.largest_fitting, 32_768);
     }
 }
+
+/// `nemotron_h`'s published shape, by hand: 23 Mamba-2 layers of fixed state
+/// and KV on the 6 attention layers only.
+#[test]
+fn nemotron_h_state_is_sized_at_its_own_widths() {
+    let arch = crate::nemotron_h_30b_a3b();
+    // 64 heads x 64 channels x 128 states FP32, and 3 rows of 6144 FP16.
+    assert_eq!(gdn_state_bytes(&arch), 23 * (2_097_152 + 36_864));
+    // (K + V) x 2 heads x 128 x FP16 = 1 KiB per attention layer and token.
+    assert_eq!(kv_bytes_for_context(&arch, 4096), 4096 * 6 * 1024);
+}

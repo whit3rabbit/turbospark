@@ -260,6 +260,35 @@ pub fn encode_gdp_gated_norm(
     eps: f32,
     rows: u32,
 ) -> Result<(), GpuError> {
+    encode_gdp_gated_norm_strided(
+        context,
+        pass,
+        x,
+        (gate.0, gate.1, row_width),
+        weight,
+        out,
+        row_width,
+        group,
+        eps,
+        rows,
+    )
+}
+
+/// [`encode_gdp_gated_norm`] with the gate a slice of a wider row: the third
+/// field of `gate` is that row's width in halfs.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_gdp_gated_norm_strided(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    x: (&metal::Buffer, u64),
+    gate: (&metal::Buffer, u64, u32),
+    weight: (&metal::Buffer, u64),
+    out: (&metal::Buffer, u64),
+    row_width: u32,
+    group: u32,
+    eps: f32,
+    rows: u32,
+) -> Result<(), GpuError> {
     if group == 0 || row_width % group != 0 {
         return Err(GpuError::PipelineCreate(format!(
             "group {group} must be positive and divide row_width {row_width}"
@@ -281,6 +310,7 @@ pub fn encode_gdp_gated_norm(
             (u32_bytes(&row_width), 4),
             (u32_bytes(&group), 5),
             (f32_bytes(&eps), 6),
+            (u32_bytes(&gate.2), 7),
         ],
         (u64::from(row_width / group), u64::from(rows), 1),
         SIMD_THREADS,

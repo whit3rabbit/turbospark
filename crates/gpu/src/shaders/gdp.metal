@@ -173,12 +173,13 @@ kernel void gdp_delta_step(
 // ----------------------------------------------------------------------------
 kernel void gdp_gated_norm(
     device const half*   x        [[buffer(0)]],   // [T, W]
-    device const half*   gate     [[buffer(1)]],   // [T, W]
+    device const half*   gate     [[buffer(1)]],   // [T, gateStride]
     device const bfloat* weight   [[buffer(2)]],   // [W]
     device half*         out      [[buffer(3)]],   // [T, W]
     constant uint&       rowWidth [[buffer(4)]],   // W
     constant uint&       group    [[buffer(5)]],
     constant float&      eps      [[buffer(6)]],
+    constant uint&       gateStride [[buffer(7)]], // W, or the row the gate is a slice of
     uint2 tg   [[threadgroup_position_in_grid]],
     uint  lane [[thread_index_in_simdgroup]]
 ) {
@@ -186,16 +187,17 @@ kernel void gdp_gated_norm(
     if (tg.x * G >= rowWidth) return;
     const uint base = tg.y * rowWidth + tg.x * G;
     const uint wBase = tg.x * G;
+    const uint gBase = tg.y * gateStride + wBase;
 
     float sumsq = 0.0f;
     for (uint i = lane; i < G; i += 32u) {
-        const float v = float(x[base + i]) * gdp_silu(float(gate[base + i]));
+        const float v = float(x[base + i]) * gdp_silu(float(gate[gBase + i]));
         sumsq = fma(v, v, sumsq);
     }
     sumsq = simd_sum(sumsq);
     const float inv = rsqrt(sumsq / float(G) + eps);
     for (uint i = lane; i < G; i += 32u) {
-        const float v = float(x[base + i]) * gdp_silu(float(gate[base + i]));
+        const float v = float(x[base + i]) * gdp_silu(float(gate[gBase + i]));
         out[base + i] = half(v * inv * float(weight[wBase + i]));
     }
 }

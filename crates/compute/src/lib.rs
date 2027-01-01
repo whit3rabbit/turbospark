@@ -43,6 +43,7 @@ pub mod kv_quant_attention;
 /// LookAtMyQuant trellis and level weight codes under a Kronecker Hadamard
 /// rotation (CPU reference, `docs/LAMQ.md`).
 pub mod lamq;
+pub mod mamba2;
 pub mod mla;
 /// Mixture-of-Experts (MoE) routing and FFN compute kernels.
 pub mod moe;
@@ -128,6 +129,7 @@ pub use kv_quant::{
     NORM_EPS, VALUE_SEED,
 };
 pub use kv_quant_attention::{causal_attention_tq, TqTables};
+pub use mamba2::{mamba2_conv_step, mamba2_state_step, Mamba2Dims};
 pub use mla::{mla_absorb_q, mla_attention_decode, mla_kv_norm, mla_rope_window, mla_v_combine};
 pub use moe::{apply_streamed_routed, gelu_tanh, run_ffn};
 pub use ple::{dequant_ngram_row, dequant_ngram_row_bits, dilated_conv_step, ple_gate};
