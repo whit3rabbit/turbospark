@@ -181,6 +181,8 @@ mod moonshine_frontend;
 #[cfg(target_os = "macos")]
 mod nemotron_diar;
 #[cfg(target_os = "macos")]
+mod nemotron_h;
+#[cfg(target_os = "macos")]
 mod ple;
 #[cfg(target_os = "macos")]
 mod power_state;
@@ -436,7 +438,7 @@ pub use gdn_state::{GdnSnapshot, GdnStateManager};
 #[cfg(target_os = "macos")]
 pub use gdp::{
     encode_gdp_conv_decode, encode_gdp_conv_rows, encode_gdp_delta_step, encode_gdp_gated_norm,
-    encode_gdp_qk_l2_norm, GdpShape,
+    encode_gdp_gated_norm_strided, encode_gdp_qk_l2_norm, GdpShape,
 };
 #[cfg(target_os = "macos")]
 pub use gemv_bf16::{encode_bf16_gemv_resident, encode_embed_lookup_bf16, Bf16ResidentMatrix};
@@ -571,6 +573,13 @@ pub use moonshine_frontend::{
 };
 #[cfg(target_os = "macos")]
 pub use nemotron_diar::encode_rope_neox_rows as encode_nemotron_rope_neox;
+#[cfg(target_os = "macos")]
+pub use nemotron_h::{
+    encode_gateless_expert_down, encode_gateless_expert_up, encode_mamba2_conv,
+    encode_mamba2_state_step, encode_nemotron_h_moe_close, encode_nemotron_h_relu2,
+    group_gateless_routes, GatelessExpertFormat, GatelessGroups, Mamba2Shape,
+    NEMOTRON_H_EXPERT_PAIRS,
+};
 #[cfg(target_os = "macos")]
 pub use ple::encode_ple_gate;
 #[cfg(target_os = "macos")]

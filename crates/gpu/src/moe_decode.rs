@@ -50,7 +50,7 @@ pub const MAX_STREAMED_EXPERTS: usize = 16;
 /// chunks from u16 loads); scale/bias offsets are BF16 so 2-byte too —
 /// except `down_W_off`, which the phase-2 row helper reads with 4-byte
 /// `uint` loads, so it must be 4-byte aligned.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct MoeExpertOffsets {
     pub gate_w: u32,
     pub gate_s: u32,
