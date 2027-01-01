@@ -175,7 +175,13 @@ pub(crate) fn readable_resident_dtype(name: &str, dtype: u8) -> bool {
     }
     matches!(
         dtype,
-        DTYPE_RAW_BF16 | 4 | 5 | DTYPE_INT1_AFFINE | DTYPE_INT2_AFFINE
+        DTYPE_RAW_BF16
+            | 4
+            | 5
+            | DTYPE_INT1_AFFINE
+            | DTYPE_INT2_AFFINE
+            | DTYPE_INT5_AFFINE
+            | DTYPE_INT6_AFFINE
     ) || EXECUTABLE_GGUF_DTYPES.contains(&dtype)
 }
 
@@ -202,6 +208,12 @@ pub(crate) const DTYPE_INT1_AFFINE: u8 = 15;
 /// so a 2-bit tensor read as 1-bit is a row of half the columns -- finite,
 /// ordered, and wrong.
 pub(crate) const DTYPE_INT2_AFFINE: u8 = 16;
+
+/// MLX affine at 5 and 6 bits in the source's own packing, mirroring
+/// `turbospark_repack::DTYPE_INT5_AFFINE` and `DTYPE_INT6_AFFINE`. Matrices
+/// only: there is no embedding lookup at these widths.
+pub(crate) const DTYPE_INT5_AFFINE: u8 = 37;
+pub(crate) const DTYPE_INT6_AFFINE: u8 = 38;
 
 /// The executable subset of [`GGUF_BLOCK_DTYPES`], and the resident-index
 /// twin of `model_io::EXECUTABLE_GGUF_TYPES`. Grows only when a kernel plus

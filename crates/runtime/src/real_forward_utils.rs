@@ -91,15 +91,17 @@ pub(crate) fn affine_group_size(
             "tensor {name}: affine companion offsets must be aligned to 2 bytes"
         ));
     }
-    let elements_per_byte = 8 / bits;
     let elements = rows.checked_mul(cols).ok_or_else(|| {
         RealForwardError::Unsupported(format!("tensor {name}: shape {rows}x{cols} overflows"))
     })?;
-    if elements % elements_per_byte != 0 || e.size_bytes as usize != elements / elements_per_byte {
+    let code_bits = elements.checked_mul(bits).ok_or_else(|| {
+        RealForwardError::Unsupported(format!("tensor {name}: shape {rows}x{cols} overflows"))
+    })?;
+    if code_bits % 8 != 0 || e.size_bytes as usize != code_bits / 8 {
         return bad(format!(
             "tensor {name}: {bits}-bit packed size {} does not match {rows}x{cols} ({} bytes)",
             e.size_bytes,
-            rows * cols / elements_per_byte
+            code_bits / 8
         ));
     }
     if e.scale_size != e.bias_size {
@@ -123,7 +125,7 @@ pub(crate) fn affine_group_size(
         ));
     }
     let group_size = cols / groups;
-    if group_size % elements_per_byte != 0 {
+    if !(group_size * bits).is_multiple_of(8) {
         return bad(format!(
             "tensor {name}: derived group size {group_size} is not a whole number of bytes"
         ));

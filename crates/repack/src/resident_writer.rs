@@ -75,6 +75,18 @@ pub const DTYPE_INT1_AFFINE: u8 = 15;
 /// widths.
 pub const DTYPE_INT2_AFFINE: u8 = 16;
 
+/// MLX affine at 5 and 6 bits, the source's own bitstream: the INT4 entry
+/// shape (packed codes, BF16 scales, BF16 biases) at group 64 or 128. The
+/// entry records neither number: the tag says the width, and a reader derives
+/// the group from the plane sizes.
+///
+/// A build without these tags refuses the install by name at open. Only an
+/// intake that asks for native widths (`Gemma4Quant::native_widths`) writes
+/// them; the others still widen to INT8.
+pub const DTYPE_INT5_AFFINE: u8 = 37;
+/// See [`DTYPE_INT5_AFFINE`].
+pub const DTYPE_INT6_AFFINE: u8 = 38;
+
 /// LookAtMyQuant coded entry (`docs/LAMQ.md`, `compute::lamq`): the packed
 /// three-region shape, but the regions mean something else. The weight run is
 /// the code stream (or an i32 bucket order, or int8 signs), the scale region
@@ -248,6 +260,10 @@ pub enum ResidentEntrySpec {
     /// three regions again; like [`Self::Int1`] its companions are FP16 and
     /// its group is 128 -- see `DTYPE_INT2_AFFINE`.
     Int2(ResidentTensorSpec),
+    /// 5-bit-affine tensor spec at its source group ([`DTYPE_INT5_AFFINE`]).
+    Int5(ResidentTensorSpec),
+    /// 6-bit-affine tensor spec at its source group ([`DTYPE_INT6_AFFINE`]).
+    Int6(ResidentTensorSpec),
     /// Unquantized raw tensor spec.
     Raw(RawTensorSpec),
     /// LookAtMyQuant entry ([`DTYPE_LAMQ`]): `packed` is the payload,
@@ -309,6 +325,8 @@ pub fn write_resident_weights_bin_mixed(
             ResidentEntrySpec::Int8(t) => EntryView::Packed(t, DTYPE_INT8_AFFINE),
             ResidentEntrySpec::Int1(t) => EntryView::Packed(t, DTYPE_INT1_AFFINE),
             ResidentEntrySpec::Int2(t) => EntryView::Packed(t, DTYPE_INT2_AFFINE),
+            ResidentEntrySpec::Int5(t) => EntryView::Packed(t, DTYPE_INT5_AFFINE),
+            ResidentEntrySpec::Int6(t) => EntryView::Packed(t, DTYPE_INT6_AFFINE),
             ResidentEntrySpec::Raw(r) => EntryView::Raw(r),
             ResidentEntrySpec::Lamq(t) => EntryView::Packed(t, DTYPE_LAMQ),
         })

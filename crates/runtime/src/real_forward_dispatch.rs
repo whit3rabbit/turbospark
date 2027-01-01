@@ -12,7 +12,7 @@ use crate::real_forward_layout::{
     DTYPE_GGUF_Q2_0, DTYPE_GGUF_Q2_K, DTYPE_GGUF_Q3_K, DTYPE_GGUF_Q4_0, DTYPE_GGUF_Q4_1,
     DTYPE_GGUF_Q4_K, DTYPE_GGUF_Q5_0, DTYPE_GGUF_Q5_1, DTYPE_GGUF_Q5_K, DTYPE_GGUF_Q6_K,
     DTYPE_GGUF_Q8_0, DTYPE_GGUF_TQ1_0, DTYPE_GGUF_TQ2_0, DTYPE_INT1_AFFINE, DTYPE_INT2_AFFINE,
-    DTYPE_RAW_BF16,
+    DTYPE_INT5_AFFINE, DTYPE_INT6_AFFINE, DTYPE_RAW_BF16,
 };
 use crate::real_forward_types::RealForwardError;
 use crate::real_forward_utils::{affine_group_size, entry, resident_matrix};
@@ -643,6 +643,35 @@ fn encode_strip_rows(
     Ok(())
 }
 
+/// A native 5- or 6-bit matrix, its group derived from the plane sizes.
+fn affine_bits_matrix<'a>(
+    weights: &'a gpu::ResidentGpuWeights,
+    index: &ResidentIndex,
+    name: &str,
+    rows: usize,
+    cols: usize,
+) -> Result<gpu::AffineBitsMatrix<'a>, RealForwardError> {
+    let e = entry(index, name)?;
+    let base = index.header.index_size;
+    let bits = if e.dtype == DTYPE_INT5_AFFINE { 5 } else { 6 };
+    let group_size = affine_group_size(e, name, rows, cols, bits)?;
+    if !matches!(group_size, 64 | 128) {
+        return Err(RealForwardError::Unsupported(format!(
+            "tensor {name}: {bits}-bit group size {group_size} has no kernel (64 and 128 do)"
+        )));
+    }
+    Ok(gpu::AffineBitsMatrix {
+        buffer: weights.buffer(),
+        weights_offset: weights.gpu_offset(e.file_offset - base),
+        scales_offset: weights.gpu_offset(e.scale_offset - base),
+        biases_offset: weights.gpu_offset(e.bias_offset - base),
+        rows,
+        cols,
+        bits: bits as u32,
+        group_size,
+    })
+}
+
 /// Resolves a packed projection by its dtype tag: 4 = INT4-affine,
 /// 5 = INT8-affine, 15 = 1-bit affine, 16 = 2-bit affine (the resident
 /// writer's tags), and encodes the matching offset-bound GEMV.
@@ -742,6 +771,11 @@ pub(crate) fn encode_gemv_any(
                 group_size,
             };
             gpu::encode_dequant_int2_gemv_resident(context, pass, &w, x, y)
+                .map_err(RealForwardError::Gpu)
+        }
+        DTYPE_INT5_AFFINE | DTYPE_INT6_AFFINE => {
+            let w = affine_bits_matrix(weights, index, name, rows, cols)?;
+            gpu::encode_dequant_affine_bits_resident(context, pass, &w, x, y, 1)
                 .map_err(RealForwardError::Gpu)
         }
         // GGUF Q8_0 (ROADMAP Phase G Stage 2). One byte run, no companions:
@@ -1100,6 +1134,12 @@ pub(crate) fn encode_gemm_any(
             gpu::encode_dequant_int2_gemm_resident(context, pass, &w, x, y, batch)
                 .map_err(RealForwardError::Gpu)
         }
+        // The kernel the one-row arm runs, so a batched row is its bits.
+        DTYPE_INT5_AFFINE | DTYPE_INT6_AFFINE => {
+            let w = affine_bits_matrix(weights, index, name, rows, cols)?;
+            gpu::encode_dequant_affine_bits_resident(context, pass, &w, x, y, batch)
+                .map_err(RealForwardError::Gpu)
+        }
         // The GGUF block types a K-quant trunk's verify dispatches (Q4_K_M:
         // Q4_K and Q6_K matrices, Q8_0 for a re-encoded GDN `ssm_out`; Q4_K_S
         // and Q5_K_M add Q5_K). Each
@@ -1107,11 +1147,15 @@ pub(crate) fn encode_gemm_any(
         // runs for the same dtype (`dequant_kquant_gemm_parity.rs`), which
         // is what keeps a K-quant verify lossless against plain decode. The
         // size check is the GEMV arms' dtype-versus-byte-count guard.
-        dtype @ (DTYPE_GGUF_Q4_K | DTYPE_GGUF_Q5_K | DTYPE_GGUF_Q6_K | DTYPE_GGUF_Q8_0) => {
+        // Q4_1 is here for Muse Glimmer's OptiQ build, whose MLX group-32
+        // tensors install as Q4_1.
+        dtype @ (DTYPE_GGUF_Q4_K | DTYPE_GGUF_Q5_K | DTYPE_GGUF_Q6_K | DTYPE_GGUF_Q8_0
+        | DTYPE_GGUF_Q4_1) => {
             let kind = match dtype {
                 DTYPE_GGUF_Q4_K => gpu::KQuantBatchType::Q4K,
                 DTYPE_GGUF_Q5_K => gpu::KQuantBatchType::Q5K,
                 DTYPE_GGUF_Q6_K => gpu::KQuantBatchType::Q6K,
+                DTYPE_GGUF_Q4_1 => gpu::KQuantBatchType::Q4_1,
                 _ => gpu::KQuantBatchType::Q8_0,
             };
             let expected = kind.row_bytes(cols) * rows;
@@ -1154,8 +1198,9 @@ pub(crate) fn encode_gemm_any(
         }
         other => Err(RealForwardError::Unsupported(format!(
             "tensor {name}: dtype {other} has no BATCHED kernel; raw BF16 (1), \
-             INT4-affine (4), INT8-affine (5), 1-bit affine (15), 2-bit affine (16) \
-             and GGUF Q8_0 (6), Q4_K (7), Q6_K (8) and Q5_K (13) do. Refused rather than \
+             INT4-affine (4), INT8-affine (5), 1-bit affine (15), 2-bit affine (16), \
+             5-bit affine (37), 6-bit affine (38) \
+             and GGUF Q8_0 (6), Q4_K (7), Q6_K (8), Q5_K (13) and Q4_1 (27) do. Refused rather than \
              looped: a sequential fallback here is numerically identical and would \
              silently measure the unbatched engine"
         ))),

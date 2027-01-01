@@ -13,7 +13,7 @@
 //! another chunked arm.
 
 use half::f16;
-use turbospark_repack::build_synthetic_muse_glimmer_install;
+use turbospark_repack::{build_synthetic_muse_glimmer_install, build_synthetic_muse_optiq_install};
 use turbospark_runtime::{ChunkedPrefillRunner, LogitProducer, RealForwardRunner};
 
 const VOCAB: i64 = 64;
@@ -230,4 +230,56 @@ fn a_steel_batch_never_overruns_a_tight_ring() {
         .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
     eprintln!("tight ring: worst |dlogit| {worst}, max |logit| {scale}");
     assert!(worst <= 0.01 * scale, "worst |dlogit| {worst} of {scale}");
+}
+
+/// An OptiQ install mixes INT4, INT5, INT6, INT8 and Q4_1 projections. The
+/// exact batched arm must land on the sequential bits across a ring wrap.
+/// Asking for the batched arm outright makes a projection without an M-row
+/// kernel an error instead of a silent per-token run. With Steel on, the INT4
+/// projections take it and the rest stay on their exact kernels, so the
+/// logits move but stay within the all-INT4 arm's bound.
+#[test]
+fn a_mixed_width_optiq_install_prefills_batched_on_both_arms() {
+    let dir = temp_dir("optiq");
+    let arch =
+        build_synthetic_muse_optiq_install(&dir, VOCAB, LAYERS, "tiny-optiq").expect("builds");
+    let index = model_io::load_resident_index(&dir.join("model_weights.bin")).expect("index");
+    let dtype = |n: &str| index.entries[&format!("language_model.{n}.weight")].dtype;
+    assert_eq!(dtype("model.layers.0.self_attn.q_proj"), 5);
+    assert_eq!(
+        dtype("model.layers.0.mlp.gate_proj"),
+        27,
+        "group 32 is Q4_1"
+    );
+    assert_eq!(dtype("model.layers.0.mlp.up_proj"), 4);
+    // 5 and 6 bits keep their own width, at both group sizes.
+    assert_eq!(dtype("lm_head"), 38);
+    assert_eq!(dtype("model.layers.0.self_attn.k_proj"), 38);
+    assert_eq!(dtype("model.layers.0.self_attn.o_proj"), 38);
+    assert_eq!(dtype("model.layers.1.self_attn.q_proj"), 37);
+    assert_eq!(dtype("model.layers.1.self_attn.o_proj"), 37);
+
+    let mut runner = RealForwardRunner::open(&dir, arch).expect("opens");
+    let prompt: Vec<i32> = (0..150).map(|i| ((i * 7 + 3) % VOCAB) as i32).collect();
+    let expected = sequential_prefill(&mut runner, &prompt);
+    assert!(expected.iter().all(|v| v.is_finite()));
+    assert!(expected.iter().any(|&v| v != expected[0]));
+    runner.set_batched_gemv_prefill(true);
+    for chunk in [prompt.len(), 37] {
+        runner.set_prefill_steel(false);
+        let actual = chunked_prefill(&mut runner, &prompt, chunk);
+        assert_eq!(actual, expected, "chunk span {chunk}");
+        runner.set_prefill_steel(true);
+        let actual = chunked_prefill(&mut runner, &prompt, chunk);
+        assert_ne!(actual, expected, "chunk span {chunk}: Steel did not run");
+        let scale = expected.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let worst = actual
+            .iter()
+            .zip(&expected)
+            .fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(
+            worst <= 0.01 * scale,
+            "chunk span {chunk}: {worst} of {scale}"
+        );
+    }
 }

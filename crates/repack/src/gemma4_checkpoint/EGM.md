@@ -20,7 +20,7 @@ This module walks safetensors (MLX 4-bit and related) checkpoints and repacks th
 - `Gemma4Error`, `parse_gemma4_config`, `Gemma4Quant`, `QuantMode`, `parse_gemma4_quantization` [config.rs:parse_gemma4_config]: error type, config to `ArchConfig`, per-tensor quant parsing (affine and mxfp4)
 - `Gemma4Shards` [shards.rs:Gemma4Shards]: multi-shard view with one merged tensor registry; `GTURBO_PAGE_BYTES` (16 KiB) [shards.rs:GTURBO_PAGE_BYTES]
 - `expert_stride_from_headers` / `plan_one_expert_layer` / `routed_expert_bits` (private) [expert_blobs.rs:plan_one_expert_layer]: per-layer expert blobs and the model-wide page-rounded stride
-- `narrow_raw_to_bf16`, `convert_raw_to_fp16`, `quantize_gating_matrix_int8`, `pass_through_packed` [narrow.rs:narrow_raw_to_bf16]: per-tensor dtype handling for resident tensors
+- `narrow_raw_to_bf16`, `convert_raw_to_fp16`, `quantize_gating_matrix_int8`, `pass_through_packed` [narrow.rs:narrow_raw_to_bf16]: per-tensor dtype handling for resident tensors. `pass_through_packed` keeps 5- and 6-bit matrices at their own width only when `Gemma4Quant::native_widths` is set (the Muse reader), and never the embedding
 - `gemma4_manifest_quant` / `manifest_quant` / `manifest_quant_for` [manifest_quant.rs:manifest_quant_for]: manifest quant object per family
 - `reblock_to_gguf_mxfp4` / `dequant_to_bf16` [mlx_mxfp4.rs:reblock_to_gguf_mxfp4]: exact re-encoding of MLX mxfp4 tensors
 - `read_mtp_entries` [mtp.rs:read_mtp_entries], `read_dflash_entries` [dflash.rs:read_dflash_entries]: MTP head and DFlash2 drafter ingest (rank-2 to INT4, norms to BF16, codebooks raw)

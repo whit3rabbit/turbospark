@@ -144,6 +144,9 @@ TURBOSPARK_MUSEGLIMMER_INSTALL_DIR=~/models/museglimmer-30b.gturbo \
 # defaults. Run one at a time, each maps about 15 GB.
 TURBOSPARK_MUSEGLIMMER15_INSTALL_DIR=~/.turbospark/models/text/museglimmer-1.5-ij.gturbo \
   cargo test -p turbospark-bench --test muse15_prefill_arm_probe --release -- --ignored --nocapture muse15_steel_gqa_quality
+# `museglimmer-1.5-optiq` runs the same targets through the same variable. Its
+# quality gate FAILS by design on the digests, which are the uniform row's:
+# read the perplexity.
 
 # Its two gates, the FIRST this family has ever had (Bonsai got neither, so
 # the DENSE half of `families/qwen/` had no sentinel at all until now).

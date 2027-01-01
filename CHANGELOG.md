@@ -14,6 +14,9 @@ when this file gets updated relative to the version bump and the tag.
 ## [Unreleased]
 
 ### Added
+- Muse Glimmer 1.5 OptiQ (`museglimmer-1.5-optiq`), a conversion that gives
+  each matrix its own width from 3 to 8 bits, with image input. Installs made
+  from it need this version or later.
 - Anima Turbo (`anima-turbo-mlx-8bit`), a 2B anime and illustration model, in
   the macOS app and its image API. A 1024 x 1024 image took 17 to 21 seconds
   with a 9.6 GiB peak on an M4 Max. The model is for non-commercial use, and

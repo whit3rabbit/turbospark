@@ -230,6 +230,8 @@ fn entry_name(e: &ResidentEntrySpec) -> &str {
         | ResidentEntrySpec::Int8(t)
         | ResidentEntrySpec::Int1(t)
         | ResidentEntrySpec::Int2(t)
+        | ResidentEntrySpec::Int5(t)
+        | ResidentEntrySpec::Int6(t)
         | ResidentEntrySpec::Lamq(t) => &t.name,
     }
 }
@@ -242,6 +244,8 @@ fn entry_dtype_shape(e: &ResidentEntrySpec) -> (u8, (u32, u32, u32, u32)) {
         ResidentEntrySpec::Int8(t) => (rw::DTYPE_INT8_AFFINE, (t.rows, t.cols, 0, 0)),
         ResidentEntrySpec::Int1(t) => (rw::DTYPE_INT1_AFFINE, (t.rows, t.cols, 0, 0)),
         ResidentEntrySpec::Int2(t) => (rw::DTYPE_INT2_AFFINE, (t.rows, t.cols, 0, 0)),
+        ResidentEntrySpec::Int5(t) => (rw::DTYPE_INT5_AFFINE, (t.rows, t.cols, 0, 0)),
+        ResidentEntrySpec::Int6(t) => (rw::DTYPE_INT6_AFFINE, (t.rows, t.cols, 0, 0)),
         ResidentEntrySpec::Lamq(t) => (rw::DTYPE_LAMQ, (t.rows, t.cols, 0, 0)),
     }
 }

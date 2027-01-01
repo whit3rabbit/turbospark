@@ -376,6 +376,29 @@ fn an_affine_shape_no_kernel_implements_is_refused_even_though_both_axes_exist()
     }
 }
 
+/// OptiQ's Muse Glimmer 1.5 mixes ten affine shapes, every one of which the
+/// install writes losslessly, and it ships a BF16 tower: no warning. A shape
+/// without a lossless form is still refused by name.
+#[test]
+fn an_optiq_muse_glimmer_config_is_runnable_at_every_width_it_mixes() {
+    let config = include_str!("../../repack/tests/fixtures/muse_glimmer_15_optiq_4bit_config.json");
+    let report = evaluate_config(config, &repo(), None).expect("the config parses");
+    assert_eq!(report.verdict, Verdict::Runnable, "{:?}", report.verdict);
+    assert_eq!(report.family, Some(model_io::ModelFamily::MuseGlimmer));
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+    let mut value: serde_json::Value = serde_json::from_str(config).unwrap();
+    value["quantization"]["model.layers.0.mlp.up_proj"] =
+        serde_json::json!({"bits": 5, "group_size": 32});
+    match evaluate_config(&value.to_string(), &repo(), None)
+        .unwrap()
+        .verdict
+    {
+        Verdict::Refused(why) => assert!(why.contains("5-bit at group 32"), "{why}"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
 #[test]
 fn an_unregistered_model_type_is_refused_and_the_string_is_still_reported() {
     // BOTH spellings, because `config_json_family` reads the root

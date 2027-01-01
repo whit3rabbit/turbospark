@@ -731,6 +731,8 @@ fn orchestrate_orders_passes_through_and_slices_experts() {
             | ResidentEntrySpec::Int8(t)
             | ResidentEntrySpec::Int1(t)
             | ResidentEntrySpec::Int2(t)
+            | ResidentEntrySpec::Int5(t)
+            | ResidentEntrySpec::Int6(t)
             | ResidentEntrySpec::Lamq(t) => t.name.as_str(),
             ResidentEntrySpec::Raw(r) => r.name.as_str(),
         })
@@ -883,6 +885,8 @@ fn sharded_orchestration_matches_single_source() {
                 | ResidentEntrySpec::Int8(t)
                 | ResidentEntrySpec::Int1(t)
                 | ResidentEntrySpec::Int2(t)
+                | ResidentEntrySpec::Int5(t)
+                | ResidentEntrySpec::Int6(t)
                 | ResidentEntrySpec::Lamq(t) => t.name.clone(),
                 ResidentEntrySpec::Raw(r) => r.name.clone(),
             })

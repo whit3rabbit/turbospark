@@ -49,6 +49,7 @@ fn random_rows(kind: KQuantBatchType, m: usize, n: usize, seed: u32) -> Vec<u8> 
         KQuantBatchType::Q5K => (176, 256, &[0, 2]),
         KQuantBatchType::Q6K => (210, 256, &[208]),
         KQuantBatchType::Q8_0 => (34, 32, &[0]),
+        KQuantBatchType::Q4_1 => (20, 32, &[0, 2]),
     };
     let mut next = lcg(seed);
     let blocks = m * n / block_elems;

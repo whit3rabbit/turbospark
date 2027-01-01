@@ -229,6 +229,10 @@ pub struct Gemma4Quant {
     /// under a 32-element mxfp4 default); an affine checkpoint that declares
     /// one is still refused, since its kernels assume one group size.
     pub group_overrides: std::collections::HashMap<String, u32>,
+    /// Store 5- and 6-bit matrices at their own width
+    /// ([`Self::stores_native`]) instead of widening them to INT8. Set only by
+    /// the parser of a family whose real-model gates ran on that form.
+    pub native_widths: bool,
 }
 
 /// `config.json -> quantization -> mode`.
@@ -256,6 +260,7 @@ impl Default for Gemma4Quant {
             bits_overrides: std::collections::HashMap::new(),
             mode: QuantMode::Affine,
             group_overrides: std::collections::HashMap::new(),
+            native_widths: false,
         }
     }
 }
@@ -276,6 +281,29 @@ impl Gemma4Quant {
             .get(base_name)
             .copied()
             .unwrap_or(self.group_size)
+    }
+
+    /// True when `base_name` is written as the source's own 5- or 6-bit
+    /// codes. Not the embedding table: the native kernel is a matrix product
+    /// and there is no row lookup at these widths.
+    pub(crate) fn stores_native(&self, base_name: &str) -> bool {
+        self.native_widths
+            && matches!(self.bits_for(base_name), 5 | 6)
+            && matches!(self.group_for(base_name), 64 | 128)
+            && !base_name.ends_with("embed_tokens")
+    }
+
+    /// The width `base_name` is WRITTEN at: its own where it has kernels,
+    /// else that of its lossless form.
+    pub(crate) fn written_bits(&self, base_name: &str) -> u32 {
+        let (bits, group) = (self.bits_for(base_name), self.group_for(base_name));
+        if is_supported_affine_shape(bits, group) || self.stores_native(base_name) {
+            bits
+        } else if affine_fits_q4_1(bits, group) {
+            4
+        } else {
+            reexpressed_affine_bits(bits, group).unwrap_or(bits)
+        }
     }
 
     /// True when `base_name`'s packed weight is mxfp4 rather than affine.
@@ -382,6 +410,23 @@ pub fn reexpressed_affine_bits(bits: u32, group: u32) -> Option<u32> {
     }
 }
 
+/// True for an affine shape that GGUF Q4_1 holds exactly: 3- or 4-bit codes,
+/// one scale and bias per 32 values (`w = q * d + m`, `d` and `m` FP16). The
+/// BF16 companions are checked value by value when the tensor is written.
+pub fn affine_fits_q4_1(bits: u32, group: u32) -> bool {
+    matches!(bits, 3 | 4) && group == 32
+}
+
+/// `(name, bits, group)` shapes [`parse_muse_glimmer_quantization`] admits
+/// beyond [`is_supported_affine_shape`]. OptiQ picks a width per projection
+/// (`mlx-community/Muse-Glimmer-1.5-30B-OptiQ-4bit` mixes 3 to 8 bits at
+/// groups 32, 64 and 128), and every one of them is written losslessly:
+/// group 32 as Q4_1, 5 and 6 bits as they are
+/// (`Gemma4Quant::native_widths`), the rest as INT4 or INT8 at group 64.
+pub fn muse_glimmer_admits_affine_shape(_name: &str, bits: u32, group: u32) -> bool {
+    reexpressed_affine_bits(bits, group).is_some() || affine_fits_q4_1(bits, group)
+}
+
 /// The MLX quantization block of a `muse_glimmer` `config.json`:
 /// `quantization`, or `quantization_config` when `quantization` is absent.
 ///
@@ -481,7 +526,8 @@ pub fn parse_muse_glimmer_quantization(
     };
     let mut block = block.clone();
     block.retain(|k, _| !is_muse_tower_key(k));
-    let mut quant = parse_quantization_block(&block, |_, _, _| false, false)?;
+    let mut quant = parse_quantization_block(&block, muse_glimmer_admits_affine_shape, true)?;
+    quant.native_widths = true;
     let rename = |map: std::collections::HashMap<String, u32>| {
         map.into_iter()
             .map(|(k, v)| (super::classify::muse_canonical_name(&k).unwrap_or(k), v))
@@ -612,6 +658,7 @@ fn parse_quantization_block(
         bits_overrides,
         mode,
         group_overrides,
+        native_widths: false,
     })
 }
 

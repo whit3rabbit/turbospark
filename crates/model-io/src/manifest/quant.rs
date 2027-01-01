@@ -160,7 +160,10 @@ pub(crate) fn validate_quant(quant: &ManifestQuant) -> Result<(), ModelError> {
     // 8-bit component the existing lists already admit.
     let slots: [(&str, &ManifestQuantSlot, &[i64]); 5] = [
         ("embedding", &quant.embedding, &[4, 8]),
-        ("attention", &quant.attention, &[4, 8]),
+        // 5 and 6: native-width matrices (`gpu::AffineBitsMatrix`), which only
+        // `muse_glimmer`'s intake writes. Whether a family can run one is the
+        // resident dtype guard's question, not this slot's.
+        ("attention", &quant.attention, &[4, 5, 6, 8]),
         ("router", &quant.router, &[8]),
         ("sharedExpert", &quant.shared_expert, &[4, 8]),
         // Routed experts additionally allow 2-bit: the DeepSeek-V4-Flash

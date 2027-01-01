@@ -33,6 +33,8 @@ fn name(e: &ResidentEntrySpec) -> &str {
         | ResidentEntrySpec::Int8(t)
         | ResidentEntrySpec::Int1(t)
         | ResidentEntrySpec::Int2(t)
+        | ResidentEntrySpec::Int5(t)
+        | ResidentEntrySpec::Int6(t)
         | ResidentEntrySpec::Lamq(t) => &t.name,
     }
 }

@@ -267,17 +267,10 @@ pub fn manifest_quant_for(
     // this function's doc, and `crates/repack` Gotcha 8 for what refusing
     // them instead cost the GGUF side.
     // A resident tensor at a shape with no kernel of its own is written at
-    // its lossless INT4/INT8 group-64 form (`pass_through_packed`), so its
-    // slot states that width. Only `parse_qwen4_quantization` admits such a
-    // shape; for every other family this is the declared width unchanged.
-    let written = |probe: &str| {
-        let (bits, group) = (quant.bits_for(probe), quant.group_for(probe));
-        if super::config::is_supported_affine_shape(bits, group) {
-            bits
-        } else {
-            super::config::reexpressed_affine_bits(bits, group).unwrap_or(bits)
-        }
-    };
+    // its lossless form (`pass_through_packed`), so its slot states that
+    // width. Only the parsers that admit such shapes let one get here; for
+    // every other family this is the declared width unchanged.
+    let written = |probe: &str| quant.written_bits(probe);
     let attention_bits = written(&attention);
     // Routed experts are copied as declared (`expert_blobs.rs`), never
     // re-expressed, so that slot keeps the source width.

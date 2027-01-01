@@ -2710,6 +2710,40 @@ Every case stopped on endOfTurn. The quality target fails on this install by
 design: its digests are the mlx-community row's. One short reference answer
 does not show which checkpoint is better.
 
+**The OptiQ mixed-width build, 2027-01-01, not frozen.**
+`mlx-community/Muse-Glimmer-1.5-30B-OptiQ-4bit` @ `56d17f59`
+(`museglimmer-1.5-optiq`), 3 to 8 bits per matrix, install 20.9 GB with its
+vision tower. M4 Max, AC, release. "Rewritten" widens 5 and 6 bits to INT8 at
+intake; "native" keeps them and is what ships. Both dequantize to the source's
+values on the last two rows of every text matrix.
+
+| | rewritten | native |
+|---|---|---|
+| reference-answer perplexity (uniform 4-bit: 4.6700) | 4.6591 | 4.6597 |
+| decode at 198, tok/s | 15.28 | 17.99 |
+| decode at 1,000, tok/s | 14.89 | 18.18 |
+| decode at 2,916, tok/s | 14.92 | 17.89 |
+| prefill, 512 tokens, exact, tok/s | 51.7 | 54.4 |
+| prefill, 512 tokens, Steel + GQA, tok/s | 98.8 | 105.4 |
+
+One session per column, GQA attention for decode, prefill the median of three
+rounds. The two columns are separate installs, so they are not interleaved.
+The host was busier for the native column (load 18 falling to 5, against 3 to
+4). An earlier native session at load 16 to 18 is discarded: its prefill and
+its 2,916-token decode read 15 to 30% lower.
+
+The two forms run different kernels, so their greedy digests differ. Steel
+with GQA attention against the exact arm, on the native install and with the
+bars above: prompt end mean KL 6.072e-5 (12/12 top-1), decode mean 1.301e-5,
+max 2.292e-4 (383/384 top-1).
+
+Memory oracle, native, one run on a loaded host: peak 621 MiB, replay +0.00
+MiB, all three cases endOfTurn (3,174 / 3,436 / 2,789 new at 15.068 / 16.152 /
+15.924 tok/s). Batched prefill of 2,916 tokens plus 32 decoded: 635.9 MiB. The
+quality target fails on its digests by design, like QAD. One image prompt
+(three shapes) was answered correctly. Cross-engine KL, power, DFlash2
+speculation and long image prompts were not run.
+
 ## Humanizer 12B (dense Gemma 4, MLX INT8), first rows
 
 `humanizer-12b` (`cowWhySo/humanizer-12b-mlx-8bit` @ `baea046b`, a dense

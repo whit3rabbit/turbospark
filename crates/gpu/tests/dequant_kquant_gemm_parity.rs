@@ -1,4 +1,4 @@
-//! Holds the batched GGUF Q4_K, Q6_K and Q8_0 kernels to their parity
+//! Holds the batched GGUF Q4_K, Q6_K, Q8_0 and Q4_1 kernels to their parity
 //! contract on real Metal: for every batch width the verify pass can ask
 //! for, B rows of the batched kernel must be BIT-IDENTICAL to B calls of the
 //! matching GEMV.
@@ -17,10 +17,10 @@
 
 use half::f16;
 use turbospark_gpu::{
-    dequant_kquant_gemm_resident, dequant_q4_k_gemv_resident, dequant_q5_k_gemv_resident,
-    dequant_q6_k_gemv_resident, dequant_q8_0_gemv_resident, KQuantBatchType, KQuantResidentMatrix,
-    MetalContext, Q4KResidentMatrix, Q5KResidentMatrix, Q6KResidentMatrix, Q8_0ResidentMatrix,
-    MAX_BATCH_ROWS,
+    dequant_kquant_gemm_resident, dequant_legacy_gemv_resident, dequant_q4_k_gemv_resident,
+    dequant_q5_k_gemv_resident, dequant_q6_k_gemv_resident, dequant_q8_0_gemv_resident,
+    KQuantBatchType, KQuantResidentMatrix, LegacyBlockType, LegacyResidentMatrix, MetalContext,
+    Q4KResidentMatrix, Q5KResidentMatrix, Q6KResidentMatrix, Q8_0ResidentMatrix, MAX_BATCH_ROWS,
 };
 
 fn lcg(seed: u32) -> impl FnMut() -> u32 {
@@ -55,6 +55,7 @@ fn random_rows(kind: KQuantBatchType, m: usize, n: usize, seed: u32) -> Vec<u8> 
         KQuantBatchType::Q5K => (176, 256, &[0, 2]),
         KQuantBatchType::Q6K => (210, 256, &[208]),
         KQuantBatchType::Q8_0 => (34, 32, &[0]),
+        KQuantBatchType::Q4_1 => (20, 32, &[0, 2]),
     };
     let mut next = lcg(seed);
     let blocks = m * n / block_elems;
@@ -115,6 +116,16 @@ fn gemv(
                 cols: n,
             };
             dequant_q8_0_gemv_resident(context, &w, x)
+        }
+        KQuantBatchType::Q4_1 => {
+            let w = LegacyResidentMatrix {
+                buffer,
+                weights_offset: offset,
+                rows: m,
+                cols: n,
+                kind: LegacyBlockType::Q4_1,
+            };
+            dequant_legacy_gemv_resident(context, &w, x)
         }
     }
     .expect("gemv dispatch")
@@ -179,6 +190,7 @@ fn every_kquant_batch_width_is_bit_identical_to_b_gemv_calls() {
         KQuantBatchType::Q5K,
         KQuantBatchType::Q6K,
         KQuantBatchType::Q8_0,
+        KQuantBatchType::Q4_1,
     ] {
         assert_every_width_bit_identical(&mut context, kind);
     }
