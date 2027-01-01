@@ -79,7 +79,7 @@ struct PromptProjectContextPill: View {
     @State private var showingSources = false
 
     var body: some View {
-        if let project = model.selectedProject {
+        if let project = model.nextTurnProject {
             Button {
                 showingSources.toggle()
             } label: {

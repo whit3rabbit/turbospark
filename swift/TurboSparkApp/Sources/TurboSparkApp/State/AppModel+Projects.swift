@@ -69,10 +69,15 @@ extension AppModel {
         pendingToolCallChatID == nil ? pendingToolCallProject ?? selectedProject : pendingToolCallProject
     }
 
+    /// The project the open chat's next turn runs under, and the only one the
+    /// composer and the window title may name. The Chats view keeps the
+    /// sidebar's project selected as a list filter, but its turns use none.
+    var nextTurnProject: AppProject? { turnProject(chatID: selectedChatID) }
+
     /// Where the open chat's relative tool paths point, for showing a file a
     /// tool read or wrote.
     var selectedChatToolRoot: URL? {
-        turnProject(chatID: selectedChatID)?.rootDirectoryURL
+        nextTurnProject?.rootDirectoryURL
             ?? ChatWorkingFolder.existing(for: selectedChatID) ?? selectedProject?.rootDirectoryURL
     }
 

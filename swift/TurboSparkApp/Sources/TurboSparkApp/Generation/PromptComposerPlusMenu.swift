@@ -160,7 +160,7 @@ struct PromptComposerPlusMenu: View {
     private var connectorsSection: some View {
         Section {
             Menu {
-                let allMcpServers = AppToolCatalogMcp.resolvedServers(global: model.globalMcpServers, project: model.selectedProject)
+                let allMcpServers = AppToolCatalogMcp.resolvedServers(global: model.globalMcpServers, project: model.nextTurnProject)
                 if allMcpServers.isEmpty {
                     Text("No MCP Servers Configured", bundle: .module)
                 } else {
@@ -365,14 +365,14 @@ struct PromptComposerPlusMenu: View {
 
     // MARK: - Actions
 
-    private func toggleMcpServer(_ server: McpServerConfig) {
+    func toggleMcpServer(_ server: McpServerConfig) {
         if model.globalMcpServers.contains(where: { $0.id == server.id }) {
-            if let project = model.selectedProject {
+            if let project = model.nextTurnProject {
                 model.setMcpOverride(serverID: server.id, enabled: !server.isEnabled, projectID: project.id)
             } else {
                 model.toggleGlobalMcpServer(id: server.id, isEnabled: !server.isEnabled)
             }
-        } else if let proj = model.selectedProject, proj.mcpServers.contains(where: { $0.id == server.id }) {
+        } else if let proj = model.nextTurnProject, proj.mcpServers.contains(where: { $0.id == server.id }) {
             model.toggleProjectMcpServer(projectID: proj.id, serverID: server.id, isEnabled: !server.isEnabled)
         } else {
             // Plugin contributions share their owner's enablement and trust decisions.

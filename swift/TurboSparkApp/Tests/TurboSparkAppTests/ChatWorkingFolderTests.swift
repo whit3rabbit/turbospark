@@ -1,3 +1,4 @@
+import SwiftUI
 import TurboSpark
 import XCTest
 
@@ -376,6 +377,49 @@ final class ChatWorkingFolderTests: NetworkPolicyPinnedTestCase {
         model.pendingToolCallProject = model.projects[0]
         model.addMcpPermissionRule(serverName: "s", toolName: "t", allow: true)
         XCTAssertNotEqual(model.projects[0].permissions, before, "its own project still gets the rule")
+    }
+
+    /// The Chats view keeps the sidebar's project selected while its turns run
+    /// without one, so the composer and title must not name it.
+    func testTheComposerAndTitleNameAProjectOnlyWhenTheTurnUsesIt() {
+        let (model, project) = modelWithProjectChat()
+        let title = WindowTitle(model: model, audio: model.audioWorkspace)
+        func pillWidth() -> CGFloat {
+            NSHostingView(rootView: PromptProjectContextPill(model: model)).fittingSize.width
+        }
+        model.interactionMode = .projects
+        XCTAssertEqual(title.subtitle, project.name)
+        XCTAssertGreaterThan(pillWidth(), 0)
+
+        model.interactionMode = .chat
+        XCTAssertEqual(model.selectedProject?.id, project.id, "the fixture needs a selected project")
+        XCTAssertNil(model.turnProject(chatID: model.selectedChatID))
+        XCTAssertEqual(title.subtitle, "")
+        XCTAssertEqual(pillWidth(), 0)
+    }
+
+    func testTheComposersMcpSwitchChangesWhatTheChatsTurnReads() {
+        let (model, _) = modelWithProjectChat()
+        let server = McpServerConfig(name: "s", transport: .stdio(command: "true"))
+        let saved = model.globalMcpServers
+        defer {
+            model.globalMcpServers = saved
+            model.persistGlobalMcpServers()
+        }
+        model.globalMcpServers = [server]
+        let menu = PromptComposerPlusMenu(
+            model: model, iconButtonSize: 28, isRunning: false, isExtracting: false,
+            onAttachFiles: {}, onAttachFolder: {}, onNewProject: {}, onAddMcpServer: {},
+            onCreateSkill: {}, onInsertPromptText: { _ in })
+        model.interactionMode = .chat
+        menu.toggleMcpServer(server)
+        XCTAssertEqual(model.globalMcpServers.first?.isEnabled, false)
+        XCTAssertNil(model.projects[0].enabledMcpServers[server.id.uuidString])
+
+        model.interactionMode = .projects
+        menu.toggleMcpServer(server)
+        XCTAssertEqual(model.projects[0].enabledMcpServers[server.id.uuidString], false)
+        XCTAssertEqual(model.globalMcpServers.first?.isEnabled, false, "a project switch stays in the project")
     }
 
     func testTheChatPromptSaysWhereItsToolsWork() {

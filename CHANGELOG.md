@@ -59,6 +59,9 @@ when this file gets updated relative to the version bump and the tag.
   of the project selected in the sidebar.
 - The approval mode shown in the Chats view is the one its chats use. With a
   project selected, it showed and changed that project's mode.
+- The composer and window title no longer name a project in the Chats view,
+  where messages do not use one. The composer's MCP server switch there now
+  changes the server itself instead of a setting in that project.
 - A model that calls a tool it was not offered is told which tools it has,
   instead of leaving raw tool markup as its reply.
 - OmniVoice's install terms say its weights are for non-commercial use only

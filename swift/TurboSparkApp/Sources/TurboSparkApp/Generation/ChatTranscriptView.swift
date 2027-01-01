@@ -341,7 +341,7 @@ struct ChatTranscriptView: View {
         let sourcesRowID = turnSources.isEmpty ? nil : TurnSources.replyRowID(in: turnMessages)
         // file-tree: same reply row, and only for a turn that changed a file.
         let touchedFiles = TurnFileTree.hasFileChange(in: turnMessages)
-            ? TurnFileTree.make(messages: turnMessages, rootPath: model.selectedProject?.rootDirectoryURL?.path)
+            ? TurnFileTree.make(messages: turnMessages, rootPath: model.selectedChatToolRoot?.path)
             : nil
         let filesRowID = touchedFiles == nil ? nil : TurnSources.replyRowID(in: turnMessages)
         // retrieval-inspector: in memory only, keyed by the person's message
