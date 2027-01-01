@@ -59,7 +59,7 @@ while IFS= read -r f; do
       || fail "$f targets macOS $minos, newer than the plist's $plist_min"
   done
   checked=$((checked + 1))
-done < <(find "$contents/MacOS" "$contents/Frameworks" -type f 2>/dev/null)
+done < <(find "$contents/MacOS" "$contents/Frameworks" "$contents/Helpers/turbospark-image-mlx" -type f 2>/dev/null)
 [ "$checked" -gt 0 ] || fail "found no Mach-O with a build version to check (otool output changed?)"
 echo "==> $checked Mach-O files target macOS <= $plist_min"
 
@@ -88,6 +88,13 @@ for bin in turbospark $peers; do
   [ -x "$contents/MacOS/$bin" ] || fail "CLI binary $bin is dispatched by turbospark but missing from $contents/MacOS"
 done
 echo "==> CLI peers present: $(echo $peers | tr '\n' ' ')"
+
+# `turbospark-image` runs this helper for MLX-only models. Running a kernel
+# proves the Metal library beside it loads.
+image_helper="$contents/Helpers/turbospark-image-mlx"
+[ -x "$image_helper" ] || fail "image helper missing at $image_helper"
+[ "$("$image_helper" --self-test)" = "ok" ] || fail "turbospark-image-mlx could not run an MLX kernel"
+echo "==> turbospark-image-mlx ran an MLX kernel"
 
 # 3b. Computer-use helper ----------------------------------------------------
 # A separate app so its macOS grants survive updates (docs/COMPUTER_USE.md).

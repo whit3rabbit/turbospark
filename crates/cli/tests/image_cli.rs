@@ -206,23 +206,24 @@ fn native_backend_is_refused_without_macOS_before_model_io() {
     );
 }
 
+fn manifest(model_id: &str) -> String {
+    serde_json::json!({
+        "magic": "turbospark.image", "version": 1, "capability": "text-to-image",
+        "source": {"model_id": model_id, "model_revision": "r"},
+        "supported": {"width": 1024, "height": 1024, "batch": 1, "scheduler_steps": 8,
+            "transformer_forwards": 8, "guidance_scale": 1.0, "prompt_max_tokens": 512,
+            "latent_shape": [1, 16, 128, 128]},
+        "components": {}, "files": [], "verification": {}, "resource_envelope": {}
+    })
+    .to_string()
+}
+
 /// A family the Rust runtime cannot run says so, in place of a missing-tensor
 /// error from deep inside the text encoder.
 #[test]
 fn an_app_only_family_is_refused_by_name() {
     let root = std::env::temp_dir().join(format!("image-cli-app-only-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let manifest = |model_id: &str| {
-        serde_json::json!({
-            "magic": "turbospark.image", "version": 1, "capability": "text-to-image",
-            "source": {"model_id": model_id, "model_revision": "r"},
-            "supported": {"width": 1024, "height": 1024, "batch": 1, "scheduler_steps": 8,
-                "transformer_forwards": 8, "guidance_scale": 1.0, "prompt_max_tokens": 512,
-                "latent_shape": [1, 16, 128, 128]},
-            "components": {}, "files": [], "verification": {}, "resource_envelope": {}
-        })
-        .to_string()
-    };
     let generate = |model_id: &str| {
         std::fs::write(root.join("manifest.json"), manifest(model_id)).unwrap();
         let output = root.join("out.png");
@@ -241,26 +242,96 @@ fn an_app_only_family_is_refused_by_name() {
     let (code, _, stderr) = generate("mflux-community/anima-turbo-mflux-q8");
     assert_eq!(code, 1);
     assert!(
-        stderr.contains("(anima-turbo) runs only in the TurboSpark app"),
+        stderr.contains("(anima-turbo) cannot run on this backend"),
         "{stderr}"
     );
     let (_, _, stderr) = generate("Tongyi-MAI/Z-Image-Turbo");
-    assert!(!stderr.contains("runs only in"), "{stderr}");
+    assert!(!stderr.contains("cannot run on this backend"), "{stderr}");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// `generate` hands an MLX-only model to the helper: its source folder and
+/// the model's own step count go in, and the PNG lands at the output path.
+#[cfg(target_os = "macos")]
 #[test]
-fn pulling_an_app_only_image_model_is_refused_before_download() {
-    let home = std::env::temp_dir().join(format!("image-pull-app-only-{}", std::process::id()));
-    let output = Command::new(env!("CARGO_BIN_EXE_turbospark-model"))
-        .args(["pull-image", "--alias", "anima-turbo-mlx-8bit"])
-        .env("TURBOSPARK_HOME", &home)
-        // A refusal that came too late would try this dead proxy, not the Hub.
-        .env("HTTPS_PROXY", "http://127.0.0.1:9")
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success());
-    assert!(stderr.contains("download it there"), "{stderr}");
-    let _ = std::fs::remove_dir_all(&home);
+fn an_mlx_only_model_is_drawn_by_the_helper() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("image-cli-mlx-{}", std::process::id()));
+    let install = root.join("pic.gturbo");
+    let source = root.join(".pic.r.image-source");
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::write(
+        install.join("manifest.json"),
+        manifest("mflux-community/anima-turbo-mflux-q8"),
+    )
+    .unwrap();
+    let helper = root.join("helper.sh");
+    let script = |body: &str| {
+        std::fs::write(&helper, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let output = root.join("out.png");
+    let generate = |extra: &[&str]| {
+        let out = bin()
+            .env("TURBOSPARK_IMAGE_MLX_BIN", &helper)
+            .args(["generate", "--model", install.to_str().unwrap()])
+            .args(["--prompt", "a cat", "--seed", "7"])
+            .args(["--output", output.to_str().unwrap()])
+            .args(extra)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    // The last argument is the path to write.
+    let draw = format!(
+        "echo \"$@\" > '{}'; echo progress transformer 1 8; for out; do :; done; printf png > \"$out\"",
+        root.join("args").display()
+    );
+    script(&draw);
+
+    let (code, stderr) = generate(&[]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("has no source weights"), "{stderr}");
+    std::fs::create_dir_all(&source).unwrap();
+
+    let (code, stderr) = generate(&["--steps", "9"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("supports only 8 steps"), "{stderr}");
+    let (code, stderr) = generate(&["--width", "500"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("image dimensions"), "{stderr}");
+    assert!(
+        !root.join("args").exists(),
+        "the helper ran on a bad request"
+    );
+
+    let (code, stderr) = generate(&[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(std::fs::read(&output).unwrap(), b"png");
+    let args = std::fs::read_to_string(root.join("args")).unwrap();
+    let expected = format!(
+        "--family anima-turbo --source {} --prompt a cat --width 1024 --height 1024 --steps 8 --seed 7",
+        source.display()
+    );
+    assert!(args.starts_with(&expected), "{args}");
+
+    // A helper that fails is an error, its output is shown, and nothing stays.
+    std::fs::remove_file(&output).unwrap();
+    script("echo MLX error: no kernels; exit 255");
+    let (code, stderr) = generate(&[]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("MLX error: no kernels"), "{stderr}");
+    assert!(!output.exists());
+    let left = std::fs::read_dir(&root)
+        .unwrap()
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with(".turbospark-mlx")
+        })
+        .count();
+    assert_eq!(left, 0);
+    std::fs::remove_dir_all(&root).unwrap();
 }

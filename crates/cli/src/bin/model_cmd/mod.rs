@@ -784,6 +784,9 @@ pub fn pull_image(
         None
     };
     let remote_repo = explicit_remote_repo.or(catalog_repo.as_deref());
+    // Families the Rust runtime cannot run need their source weights, so those
+    // stay beside the install under the name the app looks for.
+    let mut kept_source = None;
     let (source, model_id, model_revision, cleanup_source) = if let Some(repo_text) = remote_repo {
         if options.source.is_some()
             || options.model_id.is_some()
@@ -795,19 +798,23 @@ pub fn pull_image(
             ));
         }
         let repo = RepoRef::parse(repo_text).map_err(Error::Usage)?;
-        // This command keeps only the packed install, and these families run
-        // from the source weights, so refuse before gigabytes download.
-        let family = image::install::image_family_for_model_id(&repo.repo);
-        if !family.has_native_runtime() {
-            return Err(Error::Failed(format!(
-                "{alias} ({family}) runs only in the TurboSpark app; download it there"
-            )));
-        }
         // The revision names the staging folder below, so it has to be one.
         if repo.revision.len() != 40 || !repo.revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::Usage(
                 "pull-image --repo needs an immutable @<40-hex-commit> revision".to_string(),
             ));
+        }
+        if !image::install::image_family_for_model_id(&repo.repo).has_native_runtime() {
+            let kept = image::install::retained_source_path(destination.dir(), &repo.revision)
+                .ok_or_else(|| Error::Failed("the install folder has no usable name".into()))?;
+            // Possibly an app download in progress, so never cleared here.
+            if std::fs::symlink_metadata(&kept).is_ok() {
+                return Err(Error::Failed(format!(
+                    "{} is left from an earlier install of {alias}; remove it first",
+                    kept.display()
+                )));
+            }
+            kept_source = Some(kept);
         }
         let output_parent = output
             .parent()
@@ -875,6 +882,12 @@ pub fn pull_image(
             .model_id
             .as_deref()
             .ok_or_else(|| Error::Usage("pull-image needs --model-id <ID>".to_string()))?;
+        // An install of one runs from the source tree only a download keeps.
+        if !image::install::image_family_for_model_id(model_id).has_native_runtime() {
+            return Err(Error::Failed(format!(
+                "{model_id} cannot be installed from a folder; pull its catalog name"
+            )));
+        }
         let model_revision = options
             .model_revision
             .as_deref()
@@ -916,7 +929,26 @@ pub fn pull_image(
         model_revision: model_revision.clone(),
     });
     if let Some((source, _claimed)) = cleanup_source {
-        let _ = std::fs::remove_dir_all(source);
+        match (&kept_source, &report) {
+            (Some(kept), Ok(built)) => {
+                let _ = std::fs::remove_dir_all(source.join(".download-cache"));
+                let moved = match &library {
+                    Some((target, _)) => store
+                        .publish_staged(&source, kept, &target.library_name)
+                        .map_err(destination::failure),
+                    None => std::fs::rename(&source, kept).map_err(|error| {
+                        Error::Failed(format!("keeping {}: {error}", kept.display()))
+                    }),
+                };
+                if let Err(error) = moved {
+                    let _ = std::fs::remove_dir_all(&built.output_root);
+                    return Err(error);
+                }
+            }
+            _ => {
+                let _ = std::fs::remove_dir_all(source);
+            }
+        }
     }
     let report = report.map_err(failed)?;
     // Another revision's stopped download is superseded now that the alias is
@@ -932,6 +964,9 @@ pub fn pull_image(
                 store.publish_staged(&report.output_root, &target.dir, &target.library_name)
             {
                 let _ = std::fs::remove_dir_all(&report.output_root);
+                if let Some(kept) = &kept_source {
+                    let _ = std::fs::remove_dir_all(kept);
+                }
                 return Err(destination::failure(error));
             }
             target.dir.clone()

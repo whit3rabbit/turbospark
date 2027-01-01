@@ -1121,6 +1121,10 @@ struct FileHub {
 
 const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 
+/// A second name for the hub's repository, one of a family only the MLX
+/// runtimes can run.
+const MLX_ONLY_REPO: &str = "Sawfwair/Qwen-Image-2.1-Turbo-Test";
+
 impl FileHub {
     fn start(files: BTreeMap<String, Vec<u8>>) -> Self {
         use std::io::{BufRead, BufReader, Write};
@@ -1211,6 +1215,12 @@ fn answer(
         .next()
         .unwrap_or(target)
         .to_ascii_lowercase();
+    let id = if path.contains(&MLX_ONLY_REPO.to_ascii_lowercase()) {
+        MLX_ONLY_REPO
+    } else {
+        "owner/model"
+    };
+    let path = path.replacen(&MLX_ONLY_REPO.to_ascii_lowercase(), "owner/model", 1);
     if path.starts_with("/api/models/owner/model/") {
         let siblings: Vec<_> = files
             .iter()
@@ -1223,7 +1233,7 @@ fn answer(
             })
             .collect();
         let body = serde_json::json!({
-            "id": "owner/model",
+            "id": id,
             "sha": REVISION,
             "siblings": siblings,
         });
@@ -2361,6 +2371,56 @@ fn an_interrupted_image_pull_is_resumed() {
     assert_eq!(hub.downloads_of(shard), 1, "the shard was fetched again");
     let image = fixture.home.join("models").join("image");
     assert_eq!(names_in(&image), ["pic.gturbo"]);
+}
+
+/// An MLX-only model runs from its source weights, so a pull keeps them under
+/// the name the app looks for, on This Mac and in a library, and does not
+/// store a second packed copy.
+#[test]
+fn an_mlx_only_image_pull_keeps_its_source_weights() {
+    let fixture = Fixture::new("image-mlx-only");
+    fixture.add("T7", "T7");
+    let hub = hub_that_stops_an_image_pull(&fixture);
+    *hub.withheld.lock().unwrap() = None;
+    let repo = format!("{MLX_ONLY_REPO}@{REVISION}");
+    let kept = format!(".pic.{REVISION}.image-source");
+    let on_drive = fixture.volume("T7").join("TurboSpark").join("image");
+    for (image, library) in [
+        (fixture.home.join("models/image"), &[][..]),
+        (on_drive, &["--library", "T7"][..]),
+    ] {
+        let pull = || {
+            let out = fixture
+                .command_with_home_device(fixture.device.wrapping_add(1))
+                .env("HF_ENDPOINT", &hub.endpoint)
+                .args(["pull-image", "--repo", &repo, "--alias", "pic"])
+                .args(library)
+                .output()
+                .expect("the binary runs");
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).to_string(),
+            )
+        };
+        // Possibly an app download in progress, so it is left alone.
+        fs::create_dir_all(image.join(&kept)).unwrap();
+        let (code, stderr) = pull();
+        assert_eq!(code, Some(1), "{stderr}");
+        assert!(stderr.contains(&kept), "{stderr}");
+        fs::remove_dir(image.join(&kept)).unwrap();
+
+        let (code, stderr) = pull();
+        assert_eq!(code, Some(0), "{stderr}");
+        assert_eq!(names_in(&image), [kept.as_str(), "pic.gturbo"]);
+        let source = image.join(&kept);
+        assert!(source.join("text_encoder/model.safetensors").is_file());
+        assert!(!source.join(".download-cache").exists());
+        assert!(!image
+            .join("pic.gturbo/components/text_encoder/tensors.bin")
+            .exists());
+        // An alias lives in one place, so clear it for the next one.
+        fs::remove_dir_all(image.join("pic.gturbo")).unwrap();
+    }
 }
 
 /// The folders older builds left when interrupted, named after the process

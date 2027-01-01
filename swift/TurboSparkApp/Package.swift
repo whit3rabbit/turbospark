@@ -176,6 +176,13 @@ let package = Package(
                 ] + sdkVersionFlags)
             ]
         ),
+        // Draws images for the `turbospark-image` command. The bundle script
+        // ships it as Contents/Helpers/turbospark-image-mlx.
+        .executableTarget(
+            name: "TurboSparkImageMLX",
+            dependencies: [.product(name: "Anima", package: "anima")],
+            exclude: ["EGM.md"]
+        ),
         .executableTarget(
             name: "ZImageMLXBenchmark",
             dependencies: [.product(name: "ZImage", package: "zimage")],

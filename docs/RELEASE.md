@@ -283,6 +283,10 @@ TurboSpark.app/Contents/
 |   +-- turbospark-acp-agent   # peer of `turbospark acp`, so it must ship
 |   +-- openkindd              # TypeSafe loopback daemon
 |   \-- mlx.metallib           # link to the daemon's library under Resources
++-- Helpers/
+|   +-- TurboSpark Computer Use.app
+|   +-- turbospark-image-mlx   # draws MLX-only models for turbospark-image
+|   \-- mlx.metallib           # link to the app's own MLX kernels
 \-- Resources/
     +-- TurboSparkApp_TurboSparkApp.bundle   # Bundle.module's resources
     +-- mlx.metallib           # OpenKind daemon's Metal library
