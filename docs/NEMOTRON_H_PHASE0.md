@@ -90,3 +90,19 @@ Latent MoE, dense (`-`) layers, more than one router group, biases, a custom
 `time_step_limit`, per-layer expert shapes, resident or mapped experts,
 speculation and the MTP head, `--kv-bits`, steering, and rewinding a prompt
 (the recurrent state has no snapshot).
+
+## Real-model gates, GGUF Q4_K_M
+
+`bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF` @
+`c7f1d2f6a84bee199e8f31f2d7ae92b308beb1f5`, against llama.cpp build 13368 on the
+same file and token ids, Metal. The install came through `turbospark-model
+pull`.
+
+| Gate | Result |
+| --- | --- |
+| KL, 574-row corpus | mean 0.00130, top-1 99.1%. llama.cpp against itself, cached and batched: 0.00281, 97.4% |
+| KL, 2,086-token code prompt and 48 tokens | mean 0.0181, top-1 96.8%. Floor: 0.0210, 96.3% |
+| Chunked prefill against the token walk | bit-identical at 575 tokens, chunks of 1,024 and 333, 8 and 16 slots |
+
+No real file with Q4_0, Q4_1, Q5_1 or IQ4_NL experts has been run. Those have
+kernel parity tests only.

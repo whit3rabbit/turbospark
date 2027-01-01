@@ -120,7 +120,8 @@ def llamacpp_logits(
         print(f"  running llama.cpp {mode} (ngl={n_gpu_layers})", file=sys.stderr)
         proc = subprocess.run(
             [str(harness_bin), str(model), str(ids_path), str(out), mode, str(n_gpu_layers)],
-            capture_output=True, text=True, check=True,
+            # Its log can cut a vocabulary piece in the middle of a character.
+            capture_output=True, text=True, errors="replace", check=True,
         )
         report = dict(
             line.split(" ", 1) for line in proc.stdout.strip().splitlines() if " " in line
