@@ -52,3 +52,16 @@ fn real_nemotron_h_install_peak_footprint_and_throughput_hold_streamed() {
         params.max_new,
     );
 }
+
+/// The catalog half of this row, checked offline on every `cargo test`.
+#[test]
+fn the_baselines_agree_with_the_catalogs_measured_rows() {
+    let params =
+        turbospark_bench::real_model::protocol_parameters(model_io::ModelFamily::NemotronH);
+    oracle_common::assert_agrees_with_catalog(
+        "nemotron-cascade3",
+        BASELINES,
+        params.max_context,
+        turbospark_bench::protocol::PROTOCOL_EXPERT_CACHE_SLOTS as u32,
+    );
+}

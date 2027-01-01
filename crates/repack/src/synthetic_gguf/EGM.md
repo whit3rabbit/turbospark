@@ -1,7 +1,7 @@
 # Synthetic GGUF Fixtures
 
 ## Overview
-In-memory generators of tiny, structurally real GGUF v3 files for testing the GGUF header parser and repack walk without multi-GB downloads. Each generator hands already-packed, deterministic bytes to the shared `GgufBuilder` and returns the file bytes plus each tensor's data byte range, so tests assert structure, offsets and byte identity, never generated text. One module per architecture: Gemma 4 (with several quant mixtures), gpt-oss, MiniMax M2 and Qwen2.
+In-memory generators of tiny, structurally real GGUF v3 files for testing the GGUF header parser and repack walk without multi-GB downloads. Each generator hands already-packed, deterministic bytes to the shared `GgufBuilder` and returns the file bytes plus each tensor's data byte range, so tests assert structure, offsets and byte identity, never generated text. One module per architecture: Gemma 4 (with several quant mixtures), gpt-oss, MiniMax M2, Nemotron-H and Qwen2.
 
 ## Interface
 - `GgufBuilder`, `GgufFileAndRanges` [mod.rs:GgufBuilder] (re-exported from builder): serializer and its `(bytes, ranges)` return type
@@ -11,6 +11,7 @@ In-memory generators of tiny, structurally real GGUF v3 files for testing the GG
 - `build_synthetic_gpt_oss_gguf` [gptoss.rs:build_synthetic_gpt_oss_gguf]: gpt-oss fixture with rank-2 routed biases, six routed roles, unfused gate/up, untied head
 - `SyntheticGptOssShape` [gptoss.rs:SyntheticGptOssShape]: shape knobs for the gpt-oss fixture
 - `build_synthetic_minimax_gguf` [minimax.rs:build_synthetic_minimax_gguf]: `minimax-m2` fixture with full-width norms, F32 routing and mixed K-quants
+- `build_synthetic_nemotron_h_gguf` [nemotron_h.rs:build_synthetic_nemotron_h_gguf]: `nemotron_h_moe` fixture at `tiny_nemotron_h_arch`'s shapes, with per-layer arrays and a `down` type that differs between layers
 - `build_synthetic_qwen2_gguf` [qwen2.rs:build_synthetic_qwen2_gguf]: dense Qwen2 fixture with explicit RMS epsilon and qkv biases
 - Subdirectories: [builder](./builder/EGM.md)
 

@@ -3327,6 +3327,49 @@
       "notes": "Mistral 5 Nano Preview: 512 experts per routed layer, top 10, streamed from disk. Text only; the vision tower is not installed. The install carries the checkpoint's own MTP head, and speculative decoding stays off unless asked for (--speculative 1 --speculative-drafter mtp): paired on AC against plain decode, depth 1 was 10.3 percent faster on a reasoning prompt, 8.9 percent slower on code and 3.6 percent slower on a short explanation, with the same text and about 98 MiB more memory (docs/MTP.md). The trunk was streamed and run here from this repository; the head was added to that install from this revision through the installer's own reader, so a full pull with the head has not been run yet. The measured peaks are at 16 slots with prompts read one token at a time. Through the CLI, which reads prompts in batches, one 3,047-token prompt peaked at 2,037 MiB at 16 slots, 3,471 MiB at the default auto slots (32 on a 36 GB Mac) and 6,342 MiB at 64. Auto stops at 32 for this family: paired on AC against 64 slots, with the same text, 32 decoded 3.9 and 4.7 percent faster on two prompts and had no verdict on a third. 16 slots stayed within 2 percent of 64. No other Mac has been measured. No memory oracle or quality gate is frozen. The weights carry the Mistral 5 Ecosystem Open-Weight License: modified MIT, with a separate commercial license needed by model-as-a-service businesses and companies above 1 billion US dollars in yearly revenue."
     },
     {
+      "alias": "nemotron-cascade3",
+      "released": "2026-12-18",
+      "upstream": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
+      "name": "Nemotron Labs Cascade 3 30B-A3B (MLX 4-bit)",
+      "family": "nemotron_h",
+      "source": {
+        "kind": "mlx",
+        "repo": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+        "revision": "4c140920741482913ea9cc9071387fba1395e226",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 17792589267,
+      "install_bytes": 17830000000,
+      "status": "verified",
+      "gates": [
+        "nemotron_h_quality_gate",
+        "nemotron_h_memory_oracle"
+      ],
+      "measured": [
+        {
+          "chip": "Apple M4 Max",
+          "context": 8192,
+          "expert_cache_slots": 16,
+          "peak_footprint_mib": 2345,
+          "decode_tok_s_min": 39.292,
+          "decode_tok_s_max": 49.553,
+          "measured_on": "2027-01-01",
+          "source": "this port, one oracle session, AC, streamed (nemotron_h_memory_oracle); all three protocol cases stop at end of turn"
+        }
+      ],
+      "notes": "NVIDIA's Mamba-2, attention and MoE hybrid: 52 layers, 128 experts top-6 on 23 of them, streamed from disk. Text only, with thinking and tool calls. Only 6 layers keep a KV cache, so memory barely grows with the window. Logits match mlx-lm on the same weights within mlx-lm's own cached-against-batched noise (docs/NEMOTRON_H_PHASE0.md). The memory oracle (nemotron_h_memory_oracle) peaks at 2,345 MiB at 8,192 context and 16 slots, and the quality gate (nemotron_h_quality_gate) holds perplexity 6.9195 and both digests. Changing an earlier message rereads the whole prompt, because the recurrent state cannot be rewound. Resident experts, speculative decoding and --kv-bits are refused. The weights carry the OpenMDW-1.1 license."
+    },
+    {
       "alias": "inkling2-mini-vision-tower",
       "kind": "vision-tower",
       "name": "Inkling 2 Mini vision tower (FP16, sidecar)",

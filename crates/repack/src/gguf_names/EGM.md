@@ -11,7 +11,7 @@ Maps GGUF tensor names onto the canonical HF-style names the repack pipeline use
 - `family_for_architecture` [mod.rs:family_for_architecture]: inverse lookup
 - `map_gemma4_layer` [gemma4.rs:map_gemma4_layer]; `map_llama_layer`, `map_qwen2_layer`, `is_pre_merge_expert` [llama.rs]
 - `map_qwen4_exp_layer`, `map_qwen4_exp_top_level`, `map_qwen_gdn_moe_layer`, `map_qwen_gdn_dense_layer`, `map_qwen3moe_layer`, `map_qwen3_dense_layer` [qwen.rs]
-- `map_gpt_oss_layer` [gpt_oss.rs]; `map_deepseek2_layer` [deepseek2.rs]; `map_lfm3_layer`, `map_lfm3_top_level` [lfm3.rs]; `map_spark_layer` [spark.rs]; `map_layer` [minimax.rs]
+- `map_gpt_oss_layer` [gpt_oss.rs]; `map_deepseek2_layer` [deepseek2.rs]; `map_lfm3_layer`, `map_lfm3_top_level` [lfm3.rs]; `map_spark_layer` [spark.rs]; `map_layer` [minimax.rs]; `map_layer` [nemotron_h.rs]
 - `layer_prefix` [mod.rs:layer_prefix]: canonical `language_model.model.layers.{n}.` (crate-private)
 - Subdirectories: none
 

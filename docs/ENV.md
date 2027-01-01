@@ -520,6 +520,7 @@ Most of these are test, bench or lab only. Rows marked "test-only" are read in `
 | `TURBOSPARK_MUSIC3_TRACE_MAX_CALLS` | `turbospark-runtime` (`examples/music3_backend_probe.rs`, lab-only) | Per-stage cap on traced calls when tracing is on; `0` means no cap. | `0` |
 | `TURBOSPARK_MUSIC3_TURBO_DIR` | `turbospark-runtime` (`native_audio.rs` ignored test, test-only) | Music 3 `.gturbo` install for the native-audio test. | unset (test panics) |
 | `TURBOSPARK_MUSIC3_TURBO_INSTALL_DIR` | `turbospark-runtime` (`tests/music3_metal.rs`, test-only) | Merged Music 3 `.gturbo` checkpoint for the Metal tests. | unset (test panics) |
+| `TURBOSPARK_NEMOTRON_H_INSTALL_DIR` | `turbospark-bench` (`tests/nemotron_h_memory_oracle.rs`, `nemotron_h_quality_gate.rs`, `nemotron_h_prefill_gate.rs`, bench-only) | `nemotron_h` `.gturbo` install (about 17 GiB) for the memory, quality and prefill gates. | unset (tests skip) |
 | `TURBOSPARK_NEMOTRON_VOICECHAT_MODEL` | `turbospark-audio` (`codec/nemotron_voicechat/tests.rs`, test-only) | Nemotron VoiceChat codec checkpoint directory for the real-checkpoint gate. | unset (test skips) |
 | `TURBOSPARK_NOMIC_BERT_DIR` | `turbospark-embeddings` (`nomic_bert/tests.rs`, test-only) | Directory of the `snowflake-arctic-embed-m-long` checkpoint for the real-model tests. | `$HOME/models/embeddings/snowflake-arctic-embed-m-long` |
 | `TURBOSPARK_OV_DUMP_DIR` | `turbospark-runtime` (`tests/onevision_vision_parity.rs`, test-only) | Reference dump directory for the LLaVA-OneVision vision parity test. | unset (test skips) |

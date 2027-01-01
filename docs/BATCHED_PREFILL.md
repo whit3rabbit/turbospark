@@ -2623,3 +2623,24 @@ nor the router-first order against the order before it (1 clean pair) has the 3
 clean pairs a verdict needs. Both directions are in the findings of
 `crates/lab/families/mistral_large5.json`.
 `TURBOSPARK_MISTRAL5_CHUNKED_PREFILL=0` restores the walk.
+
+## Nemotron-H: one driver for decode and prefill (2027-01-01)
+
+`families/nemotron_h/` has no separate prefill path. One driver takes a run of
+tokens, and decode calls it with one. Experts are grouped as Mistral 5's are,
+each read once per chunk, and the default chunk is 1,024 tokens for the same
+reason.
+
+It is bit-identical to the token walk, so it owes no KL bound:
+
+- `crates/runtime/tests/real_forward_nemotron_h.rs` holds it on synthetic MLX
+  and GGUF installs, and `crates/bench/tests/nemotron_h_prefill_gate.rs` on the
+  real MLX one.
+- The Mamba-2 state is stepped in token order inside the chunk.
+- A matrix needs a multi-row kernel whose rows equal the one-row kernel's. GGUF
+  Q4_0, Q5_0 and IQ4_NL have none, so intake stores those as Q8_0 with the same
+  values.
+
+On the real prefill gate a 2,086-token prompt took 69.5 s as a walk and 11.5 s
+in chunks (M4 Max, 16 slots). That is one indicative reading, not a paired
+comparison. There is no switch back to the walk.
