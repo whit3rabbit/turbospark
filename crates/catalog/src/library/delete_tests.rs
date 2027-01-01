@@ -432,6 +432,41 @@ fn an_image_install_is_deleted_with_its_kept_source() {
     assert_eq!(names(&fx.staging()), Vec::<String>::new());
 }
 
+/// On This Mac too, and a link at the install's or the source's name is not
+/// followed.
+#[test]
+fn an_image_install_of_this_mac_is_deleted_with_its_kept_source() {
+    let fx = Fixture::new();
+    fx.image("pic", "r1", true);
+    fx.image("linked", "r1", false);
+    let image = fx.store.models_root().join("image");
+    fs::create_dir_all(fx.store.models_root()).unwrap();
+    fs::rename(fx.root.join("image"), &image).unwrap();
+    let outside = fx.outside("outside");
+    symlink(&outside, image.join(".linked.r1.image-source")).unwrap();
+    let parked = fx.base.join("parked.gturbo");
+    fs::create_dir_all(&parked).unwrap();
+    fs::write(parked.join("manifest.json"), b"{}").unwrap();
+    symlink(&parked, image.join("away.gturbo")).unwrap();
+    let before = (tree(&outside), tree(&parked));
+
+    for alias in ["pic", "linked"] {
+        fx.store
+            .delete_image_install(&format!("internal:image/{alias}"), &fx.env)
+            .unwrap();
+    }
+    let away = "internal:image/away";
+    assert_eq!(
+        fx.store.delete_image_install(away, &fx.env),
+        Err(StoreError::UnknownInstall {
+            install_id: away.to_string()
+        })
+    );
+
+    assert_eq!(names(&image), [".linked.r1.image-source", "away.gturbo"]);
+    assert_eq!((tree(&outside), tree(&parked)), before);
+}
+
 /// The kept source folder is named from the manifest's revision, which a
 /// drive supplies. A revision that walks out of the image folder, and a
 /// source that is a link, are not deleted.
@@ -760,8 +795,11 @@ fn ids_that_name_nothing_are_reported() {
 
     let reason = io_reason(fx.store.delete_image_install("not-listed:image/x", &fx.env));
     assert!(reason.contains("is listed"), "{reason}");
-    let reason = io_reason(fx.store.delete_image_install("internal:image/x", &fx.env));
-    assert!(reason.contains("This Mac"), "{reason}");
+    let absent = "internal:image/x";
+    assert_eq!(
+        fx.store.delete_image_install(absent, &fx.env),
+        unknown(absent)
+    );
     // An alias that could name a folder outside the library never does.
     let reason = io_reason(
         fx.store

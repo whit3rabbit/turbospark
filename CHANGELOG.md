@@ -40,6 +40,8 @@ when this file gets updated relative to the version bump and the tag.
   models for the app, in place of a missing-tensor error.
 - New installs of those three models no longer store a second, packed copy of
   the weights that nothing read. Anima Turbo takes about 4 GB, not 7.
+- `turbospark rm` deletes an installed image model, on this Mac or in a library,
+  with the source weights kept beside it. It said the model was not installed.
 - The image model recommendation sheet shows license terms for restricted
   models, as the model manager does. The quick download menu, which cannot show
   them, no longer lists those models.

@@ -39,10 +39,10 @@ const KINDS: [&str; 4] = ["text", "vision", "audio", "image"];
 const DF: &str = "/bin/df";
 
 /// One install the alias names.
-struct Found {
+pub(super) struct Found {
     kind: &'static str,
-    install_id: String,
-    library_name: String,
+    pub(super) install_id: String,
+    pub(super) library_name: String,
     /// The library's name when it is not connected.
     not_connected: Option<String>,
 }
@@ -236,7 +236,7 @@ fn kind_of(row: &catalog::InstalledModel) -> &'static str {
 /// as `move_install` names them: `<library id>:image/<alias>`. Anything at
 /// the folder's name counts, so a link there is refused by the move with
 /// its reason rather than reported as not installed.
-fn image_folders(store: &Store, alias: &str, env: &LocationEnv) -> Vec<Found> {
+pub(super) fn image_folders(store: &Store, alias: &str, env: &LocationEnv) -> Vec<Found> {
     // One mount table read for every library. A bookkeeping write the
     // refresh cannot make is no concern of a move (3.4).
     let views = LibraryRegistry::load(store.root()).refresh(env).views;

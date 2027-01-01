@@ -65,7 +65,7 @@ and `turbospark` translates a tag before calling them.
 | | `turbospark ls` (`list`) | Installed models: size, library, date. `--filter TEXT` |
 | | `turbospark search [text]` | The curated catalog, installed rows marked |
 | | `turbospark show <name>` | One model; `--verbose` adds revision, sidecars, gates and path |
-| | `turbospark rm <name>...` | Delete installs (asks for the alias unless `--yes`) |
+| | `turbospark rm <name>...` | Delete installs of any kind (asks for the alias unless `--yes`) |
 | | `turbospark doctor` | Chip, memory, GPU working set, and the fit ranking `recommend` computes, in user words |
 | | `turbospark model <args>` | `turbospark-model` itself: `probe`, `path`, `auth`, `library`, `move`, `pull-image`, `pull-drama3`, `recommend`, `info`, `list` |
 | **Server** | `turbospark serve [options]` | `turbospark-server` in the foreground |
