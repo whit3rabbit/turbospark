@@ -47,11 +47,11 @@ extension AppModel {
             return (mutation, result, stopReason)
         }
 
-        let root = project?.rootDirectoryURL ?? URL(fileURLWithPath: "/dev/null")
         // `before` was captured by preflight and then refreshed after the
         // mutation. A successful mutation must leave every declared target
         // in the state its operation requires before the terminal leg runs.
-        let after = ToolActionFusion.fingerprints(for: mutation, rootURL: root)
+        let after = AppToolRegistry.workingRoot(project: project, chatID: chatID)
+            .map { ToolActionFusion.fingerprints(for: mutation, rootURL: $0) } ?? []
         guard ToolActionFusion.postMutationVerified(
             before: preMutationFingerprints, after: after, for: mutation) else {
             result.isError = true

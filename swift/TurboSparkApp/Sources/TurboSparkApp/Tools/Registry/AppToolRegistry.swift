@@ -68,33 +68,27 @@ public enum AppToolRegistry {
             )
         }
 
-        // **NO PROJECT MEANS NO ROOT, AND THEREFORE NO FILE OR SHELL TOOL.**
+        // **WITHOUT A PROJECT FOLDER, THE ROOT IS THE CHAT'S OWN FOLDER.**
         //
-        // There is no defensible default here, which is what took two tries
-        // to see. `FileManager.default.currentDirectoryPath` is "/" for a
-        // Finder-launched process, making `resolveSecurePath`'s containment
-        // check a no-op since every path is inside "/". The home directory
-        // replaced it and is narrower in the way that counts least: `~`
-        // holds `~/Library/Application Support`, browser profiles, SSH keys,
-        // shell history and every API token on the machine, and
-        // `isSensitivePath` knows about a dozen filenames out of all of that.
-        // A model that asks to read a path in a projectless chat is asking
-        // about a workspace the user never chose.
+        // Not the process directory: it is "/" for a Finder-launched app, so
+        // `resolveSecurePath`'s containment check passes every path. Not the
+        // home directory either: `~` holds browser profiles, SSH keys, shell
+        // history and every API token on the machine, and `isSensitivePath`
+        // knows about a dozen filenames out of all of that. Both were tried.
+        // `ChatWorkingFolder` is empty and private to the chat, so containment
+        // means the same thing there as in a project.
         //
-        // Refusing by name is the honest answer: it costs a user one click
-        // (pick a project) and it is the only version of this that does not
-        // silently grant the model the whole account. Only the tools that
-        // actually resolve a path or spawn a process are refused -- `skill`
-        // and `todowrite` need no root and still work in a projectless chat,
-        // which is the case the old fallback was really reaching for.
+        // A call with no project AND no chat still has no root and is refused,
+        // as is a tool that only makes sense on a project's code.
         //
         // **`workspaceRootedToolNames` IS STATIC AND A CUSTOM TOOL IS NOT IN
         // IT** (state#70). A user-defined tool resolves at the `default` arm
-        // below and spawns `/bin/zsh -c` with `currentDirectoryURL` set to
-        // the `/dev/null` placeholder -- so the one class of tool whose
-        // command a user WRITES was the one class this refusal could not
-        // name. The list stays static (it is the shipped vocabulary); the
-        // custom names are resolved beside it.
+        // below and spawns `/bin/zsh -c` in the root, so its names are
+        // resolved beside the shipped list.
+        //
+        // `resolvedRoot` stays the PROJECT's folder. It is what skills and
+        // other configuration lookups take, and the chat folder must never be
+        // one of those (`ChatWorkingFolder`).
         let resolvedRoot = project?.rootDirectoryURL
         let lowerName = call.name.lowercased()
         var browserCardMetadata: AppToolBrowserCardMetadata?
@@ -108,27 +102,38 @@ public enum AppToolRegistry {
             || lowerName.hasPrefix("mcp__")
             || CustomToolManager.shared.resolveEffectiveTools(for: nil)
                 .contains { $0.name.lowercased() == lowerName }
-        if resolvedRoot == nil, needsWorkspaceRoot {
-            let elapsed = Date().timeIntervalSince(startTime)
+        if resolvedRoot == nil, !worksWithoutProject(lowerName) {
             return AppToolResult(
                 callID: call.id,
-                output: "Error: '\(call.name)' needs a project workspace. This chat has no "
-                    + "project directory, so there is no root to resolve paths against and "
-                    + "no command can be run. Attach a project in the sidebar first.",
+                output: "Error: '\(call.name)' needs a project workspace. It works on a project's "
+                    + "code, and this chat has no project folder. Attach a project in the sidebar first.",
                 isError: true,
-                durationSeconds: elapsed
+                durationSeconds: Date().timeIntervalSince(startTime)
             )
         }
-        // Unreachable for the rooted tools above; the rootless ones never
-        // read it.
-        let rootURL = resolvedRoot ?? URL(fileURLWithPath: "/dev/null")
+        // Resolved only for a tool that uses it, because this creates the
+        // chat's folder.
+        let toolRoot = needsWorkspaceRoot ? workingRoot(project: project, chatID: chatID) : resolvedRoot
+        if toolRoot == nil, needsWorkspaceRoot {
+            return AppToolResult(
+                callID: call.id,
+                output: "Error: '\(call.name)' needs a project workspace. This call belongs to no "
+                    + "project and no chat folder is available for it, so there is no root to resolve "
+                    + "paths against and no command can be run.",
+                isError: true,
+                durationSeconds: Date().timeIntervalSince(startTime)
+            )
+        }
+        // The fallback is unreachable for the rooted tools above; the rootless
+        // ones never read it.
+        let rootURL = toolRoot ?? URL(fileURLWithPath: "/dev/null")
 
         // Checkpoint: snapshot what this call is about to change, here
         // because every route (direct, batch child, subagent) reaches it.
-        if let resolvedRoot, let chatID, let capturer = turnCheckpointCapturer,
+        if let toolRoot, let chatID, let capturer = turnCheckpointCapturer,
            TurnCheckpointPolicy.isFileChangingTool(lowerName)
         {
-            await capturer(call, resolvedRoot, chatID)
+            await capturer(call, toolRoot, chatID)
         }
 
         do {

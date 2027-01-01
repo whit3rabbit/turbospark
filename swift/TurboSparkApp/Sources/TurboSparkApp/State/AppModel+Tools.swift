@@ -275,13 +275,21 @@ extension AppModel {
         guard let project else {
             if interactionMode == .chat && chatToolsEnabled {
                 let contextBudget: Int? = maxContextTokens > 0 ? maxContextTokens : nil
+                let offered = availableTools ?? AppToolCatalog.captureTurnAvailableTools(
+                    for: nil, chatToolsEnabled: true, globalMcpServers: globalMcpServers,
+                    contextTokens: contextBudget, webToolsEnabled: webSearchEnabled,
+                    profile: activeToolProfile)
+                if let folder = AppToolRegistry.chatFolderPrompt(offering: offered.promptDefinitions) {
+                    sections.append((.workspace, folder))
+                }
                 let toolsPrompt = AppToolCatalog.systemPromptAddendum(
                     for: .general,
-                    projectURL: nil,
+                    mcpServers: [],
+                    project: nil,
                     contextTokens: contextBudget,
                     availableAgents: [],
                     webToolsEnabled: webSearchEnabled,
-                    availableTools: availableTools,
+                    availableTools: offered,
                     nativeToolCalling: nativeToolCalling)
                 sections.append((.tools, toolsPrompt))
             }
@@ -375,9 +383,9 @@ extension AppModel {
     /// **`userPrompt` and global identity sections survive a nil project**, and
     /// that split is the whole point of the guard below rather than an
     /// accident of ordering. Everything after it is project-derived, and one
-    /// of those sections is the TOOL VOCABULARY: emitting it without a project
-    /// would advertise tools to a conversation that has no root to run them
-    /// against. Chat mode gets prose and no tools.
+    /// of those sections is the project's TOOL VOCABULARY. Chat mode has its
+    /// own branch: with Tools on it lists what works in the chat's own folder
+    /// (`ChatWorkingFolder`), and with Tools off it gets prose and no tools.
     ///
     /// `extractToolCalls` carries its own independent
     /// `interactionMode == .projects, project != nil` gate, so this is the
@@ -404,19 +412,16 @@ extension AppModel {
     /// to how a call is read had to be made twice and kept not being. What
     /// stays here is the GUARD, which is this caller's alone.
     ///
-    /// Returns no calls in conversational Chat mode, since `buildSystemPrompt`
-    /// sends no project and therefore no tool definitions there -- text that
-    /// merely looks like a tool call was never actually offered any tool to
-    /// invoke, and must not be executed as though it had been.
+    /// Returns no calls in Chat mode with Tools off, since `buildSystemPrompt`
+    /// sends no tool definitions there -- text that merely looks like a tool
+    /// call was never actually offered any tool to invoke, and must not be
+    /// executed as though it had been.
     ///
     /// **AND NO PROJECT MEANS NO TOOLS** (state#82). The mode gate alone is
     /// not the same question: `deleteProject` nulls every chat's `projectID`,
     /// so a chat under a deleted project stays in Projects mode with
     /// `buildSystemPrompt(for: nil)` offering nothing -- and text that looked
-    /// like a call was still parsed and dispatched. The rootless refusal in
-    /// `AppToolRegistry.execute` catches the file and shell tools;
-    /// `webfetch`, `websearch`, `skill` and `agent` are not in that list and
-    /// ran.
+    /// like a call was still parsed and dispatched.
     ///
     /// - Parameter project: the TURN's project, whose root is what makes a
     ///   project-scoped custom tool resolvable when its category is
@@ -464,7 +469,7 @@ extension AppModel {
         // project A executes in project B's root.
         let chatID = pendingToolCallChatID ?? selectedChatID
         let originStep = pendingToolCallStep
-        let project = pendingToolCallProject ?? selectedProject
+        let project = pendingCallProject
         // One verdict covers a parked batch, so every member carries it.
         let batchCalls = pendingBatchCalls?.map { member -> AppToolCall in
             var member = member
@@ -539,9 +544,9 @@ extension AppModel {
                 return
             }
 
-            let root = project?.rootDirectoryURL ?? URL(fileURLWithPath: "/dev/null")
             let fingerprints = self.actionFusionEnabled && pendingValidation != nil
-                ? ToolActionFusion.fingerprints(for: call, rootURL: root) : []
+                ? AppToolRegistry.workingRoot(project: project, chatID: chatID)
+                    .map { ToolActionFusion.fingerprints(for: call, rootURL: $0) } ?? [] : []
             let previousTodos = self.todos(for: chatID)
             let executed = await self.executeApprovedTool(
                 call, project: project, chatID: chatID, preMutationFingerprints: fingerprints,
@@ -588,7 +593,7 @@ extension AppModel {
         call.approvalRecord = record
         let chatID = pendingToolCallChatID ?? selectedChatID
         let originStep = pendingToolCallStep
-        let project = pendingToolCallProject ?? selectedProject
+        let project = pendingCallProject
         let batchCalls = pendingBatchCalls
         clearPendingToolCall()
         let rejectionOutput = policyReason.map { "Tool execution denied: \($0)" }

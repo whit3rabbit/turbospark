@@ -153,8 +153,10 @@ final class ContextUsageTests: XCTestCase {
             boundary: 1,
             summary: "SUMMARY-TEXT")
         model.defaultSystemPrompt = "SYS-PROMPT"
-        // The card section joins the same "System prompt" piece.
+        // The card section and the chat folder note join the same
+        // "System prompt" piece.
         model.genUiCardsEnabled = false
+        model.chatToolsEnabled = false
         model.promptText = "DRAFT-TEXT"
 
         let parts = model.buildEstimateParts()

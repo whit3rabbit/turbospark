@@ -306,10 +306,12 @@ extension AppModel {
     /// tools on `projectID`. Default resolution prefers the project the
     /// PENDING call was evaluated against -- the card can outlive a project
     /// switch, and the rule must land where the engine will read it -- then
-    /// the selected project. No project anywhere means nowhere to persist
-    /// the rule, so this is a no-op.
+    /// the selected project, but only when no call is pending: a card from a
+    /// chat with no project must not grant anything to the selected one
+    /// (`pendingCallProject`). No project means nowhere to persist the rule,
+    /// so this is a no-op.
     public func addMcpPermissionRule(serverName: String, toolName: String?, allow: Bool, projectID: UUID? = nil) {
-        guard let target = projectID ?? pendingToolCallProject?.id ?? selectedProjectID,
+        guard let target = projectID ?? pendingCallProject?.id,
               let index = projects.firstIndex(where: { $0.id == target }) else { return }
         projects[index].permissions = projects[index].permissions.addingMcpRule(
             serverName: serverName, toolName: toolName, allow: allow)

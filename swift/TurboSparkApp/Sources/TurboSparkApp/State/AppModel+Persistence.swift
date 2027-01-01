@@ -731,6 +731,7 @@ extension AppModel {
         // so this drops the sealed payloads and replaces the vault key; the
         // filtered persist below could not write them if it tried.
         ghostVault.wipeAll()
+        ChatWorkingFolder.removeTemporaryFolders()
 
         // Both force the pending debounces through rather than waiting on
         // them, so the last keystroke and the last setting reach disk.

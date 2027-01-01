@@ -110,12 +110,15 @@ staging files changed.
   can be toggled on/off via `chatToolsEnabled` (persisted in `MacAppSettings`,
   default true, switched from the Tools chip popover below the prompt composer
   or the composer plus menu, and configured in General Settings). When enabled in
-  Chat, turns only offer and dispatch rootless tools (web search, web fetch,
-  browser automation, interactive questions, checklists, planning, memory,
-  and automation). File editing, directory navigation, codebase search, and
-  shell commands (`workspaceRootedToolNames`) as well as custom/MCP tools
-  strictly require an active project root (`interactionMode == .projects` and
-  `project != nil`) to prevent path traversal and home-directory pollution.
+  Chat, file, search and shell tools, user-scope custom tools and app-level MCP
+  servers work in the chat's own private folder (`ChatWorkingFolder`), resolved
+  only by `AppToolRegistry.workingRoot(project:chatID:)`. Never use `/`, the
+  home directory or a placeholder as a root. Only `projectOnlyToolNames`
+  (worktrees, language-server tools) need a project, and the offer, the picker
+  and `execute` all read that one set. The chat folder is a working directory,
+  never a `projectURL`: skills, hooks, agents, custom tools and MCP config must
+  not be looked up in it, because the model writes there. Permissions use the
+  chat's mode, which asks before shell commands and file writes by default.
 - Tool profiles (`AppToolProfile`, `AppModel+ToolProfiles`): a profile only
   REMOVES tools. `AppToolCatalog.captureTurnAvailableTools(profile:)` narrows
   the one capture that feeds the prompt, the native lane, the token estimate

@@ -1051,7 +1051,7 @@ struct ToolCallCardView: View {
                     SourceLineViewerSheet(
                         displayPath: viewer.path,
                         resolution: SourceLineViewer.resolve(
-                            path: viewer.path, projectRoot: model.selectedProject?.rootDirectoryURL),
+                            path: viewer.path, projectRoot: model.selectedChatToolRoot),
                         requested: viewer.range,
                         readAt: viewer.readAt)
                 }
@@ -1551,6 +1551,7 @@ struct ToolCallCardView: View {
         let cwd: String? = {
             guard terminalCommand != nil, model.pendingToolCall?.id == call.id,
                   let root = model.pendingToolCallProject?.rootDirectoryURL
+                      ?? model.pendingToolCallChatID.map(ChatWorkingFolder.location(for:))
             else { return nil }
             // The tracker is where the runner will start, which can differ
             // from the root after an earlier `cd` in this chat.
@@ -1766,7 +1767,7 @@ struct ToolCallCardView: View {
                         .accessibilityLabel(Text("Suspend Agent mode for this session and approve once", bundle: .module))
                     }
 
-                    if call.category == .mcp,
+                    if call.category == .mcp, model.pendingCallProject != nil,
                        let target = McpPermissionRule.targetOfCall(name: call.name, arguments: call.arguments) {
                         // MCP calls can persist the grant on the PROJECT, not
                         // just this session: the rule the engine matches is

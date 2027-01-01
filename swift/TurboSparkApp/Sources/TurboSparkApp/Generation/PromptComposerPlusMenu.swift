@@ -319,7 +319,7 @@ struct PromptComposerPlusMenu: View {
             }
 
             Menu {
-                let currentMode = model.selectedProject?.permissions.mode ?? model.activePermissionMode
+                let currentMode = model.effectivePermissionMode
                 ForEach(AppPermissionMode.allCases) { mode in
                     Button {
                         setPermissionMode(mode)
@@ -332,7 +332,7 @@ struct PromptComposerPlusMenu: View {
                     }
                 }
             } label: {
-                let currentMode = model.selectedProject?.permissions.mode ?? model.activePermissionMode
+                let currentMode = model.effectivePermissionMode
                 Label {
                     Text("Tool Approval (\(currentMode.approvalLabelText))", bundle: .module)
                 } icon: {

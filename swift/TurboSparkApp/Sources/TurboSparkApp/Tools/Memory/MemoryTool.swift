@@ -74,7 +74,9 @@ public enum MemoryToolExecutor {
                     "The memory tool is disabled in settings."
             ])
         }
-        let scope = (arguments["scope"] ?? "project").lowercased()
+        // Project memory has no key without a project folder, so the default
+        // there is the profile's, staged for the same review.
+        let scope = (arguments["scope"] ?? (project?.rootDirectoryURL == nil ? "profile" : "project")).lowercased()
         if scope == "profile" {
             return try executeProfile(arguments: arguments, ledger: ledger, toolCallID: toolCallID)
         }

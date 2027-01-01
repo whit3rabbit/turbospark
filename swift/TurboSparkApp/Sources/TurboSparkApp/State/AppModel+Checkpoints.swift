@@ -114,9 +114,12 @@ extension AppModel {
         guard checkpointsAvailable(inChat: chatID),
               let manifest = turnCheckpoints.manifest(chatID: chatID, turnID: turnID)
         else { return AppStrings.localized("This checkpoint could not be read.") }
-        guard let root = project(forChat: chatID)?.rootDirectoryURL,
-              PathContainment.canonical(root).path == manifest.rootPath
-        else { return AppStrings.localized("This checkpoint belongs to a different project folder.") }
+        // A project's chat used from the Chats view works in its own folder, so
+        // either root is one this chat's turns could have recorded.
+        let roots = [project(forChat: chatID)?.rootDirectoryURL, ChatWorkingFolder.existing(for: chatID)]
+        guard roots.contains(where: {
+            $0.map { PathContainment.canonical($0).path == manifest.rootPath } ?? false
+        }) else { return AppStrings.localized("This checkpoint belongs to a different project folder.") }
         return nil
     }
 

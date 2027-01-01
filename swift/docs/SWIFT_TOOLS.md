@@ -53,8 +53,8 @@ of the registry's. It sits in the caller.
    allowlist) and `Tools/Core/CommandGate` (advisory reason on, veto off).
    A `.ask` raises the approval card. A `.deny` is recorded as refused.
 3. **Refuse or run.** `AppToolRegistry.execute` does exactly one check of
-   its own before the switch: a tool that resolves a path or spawns a
-   process is refused by name in a chat with no project (section 3). Then
+   its own before the switch: it resolves the working folder and refuses a
+   call that has none, or that needs a project's code (section 3). Then
    the `case` for the name runs. Nothing in `execute` consults the
    permission engine, so a direct call to it is ungated. The unit tests
    rely on that.
@@ -195,7 +195,8 @@ says so in its header for the four it holds. The full set is longer.
 |---|---|---|
 | a `*Definitions.all` list, appended to an `AppToolCatalog` collection and the right `tools(for:)` profiles | `Tools/<Domain>/*.swift`, `Tools/Registry/AppToolCatalog.swift` | the model never sees the tool |
 | `AppToolRegistry.supportedToolNames` | `Tools/Registry/AppToolRegistry+Vocabulary.swift` | `isImplemented` filters it out of every advertised list, and a call to it errors as unimplemented |
-| `AppToolRegistry.workspaceRootedToolNames` | same file | in a projectless chat it runs against the `/dev/null` placeholder root (state#70) |
+| `AppToolRegistry.workspaceRootedToolNames` | same file | no working folder is resolved for it, so it runs against the `/dev/null` placeholder root (state#70) |
+| `AppToolRegistry.projectOnlyToolNames` | same file | a tool that only makes sense on a project's code is offered in a chat with no project |
 | `AppToolCatalog.category(for:)` | `Tools/Registry/AppToolCatalog.swift` | the `default` arm returns `.automation`, so the call is gated on the wrong permission switch (state#71) |
 | the `switch` in `execute` | `Tools/Registry/AppToolRegistry.swift` | the honest "not implemented by this client" error (T5) |
 | the always-safe arm of `ToolRiskClassifier.assessRisk` | `Tools/Core/ToolRiskClassifier.swift` | a read-only tool is assessed like an unknown one |
@@ -210,12 +211,23 @@ names are never listed anywhere. `isImplemented`, the rooted check, and the
 
 ## 3. Rules the registry enforces itself
 
-**No project means no root, and no root means no file or shell tool.** The
-refusal is by name: `workspaceRootedToolNames`, plus every `mcp__` name,
-plus every custom tool (state#70). `skill`, `todowrite`, `agent` and the
-web tools need no root and still run. There is no defensible default root.
-`/` makes the containment check a no-op and `~` holds every credential on
-the machine (Gotcha 30).
+**A call's root is the project's folder, or the chat's own.**
+`AppToolRegistry.workingRoot(project:chatID:)` is the one place that decides.
+It applies to `workspaceRootedToolNames`, every `mcp__` name and every custom
+tool (state#70). A call with neither a project folder nor a chat is refused.
+`/` and `~` are never roots: `/` makes the containment check a no-op and `~`
+holds every credential on the machine (Gotcha 30).
+
+`ChatWorkingFolder` is that second root: `chat-folders/<chat id>` in the
+profile's store, mode 0700, created by the first call that needs it. Deleting
+the chat moves a folder with files to the Trash. A temporary chat's folder is
+in the temp directory and is deleted with the chat or at quit. The folder is
+never passed as a `projectURL`, so nothing the model writes there is loaded as
+a skill, hook, agent, custom tool or MCP server. As in a project, containment
+covers the file tools and not the shell, which is held by approval.
+
+`projectOnlyToolNames` (worktrees, `project_diagnostics`, `document_symbols`,
+`workspace_symbols`) is refused without a project folder and never offered.
 
 ### Chat vs Projects: tool availability and user options
 
@@ -225,8 +237,8 @@ TurboSpark separates tool execution environments between **Chat** and **Projects
   Full access to the project's tool suite according to its profile (`tools(for: profile, projectURL: url)`). This includes workspace-rooted tools (`workspaceRootedToolNames`: `read_file`, `write_file`, `edit_file`, `grep_search`, `search_code`, `list_directory`, `run_command`, `bashoutput`, `killshell`), project skills, and configured MCP servers.
 
 - **Chat Mode (`interactionMode == .chat`)**:
-  Designed for general and conversational assistance. Tools are toggled via `chatToolsEnabled` (persisted in `MacAppSettings`, default `true`):
-  - **When enabled (`chatToolsEnabled == true`)**: The turn offers only rootless tools. `AppToolCatalog.captureTurnAvailableTools` pulls `.general` tools with a `nil` project URL and strictly filters out all tools in `AppToolRegistry.workspaceRootedToolNames`. This safely exposes web search (`websearch`), web fetch (`webfetch`, `read_url_content`), browser automation subagents, structured user questionnaires (`askuserquestion`), checklists (`todowrite`), planning mode (`enterplanmode`/`exitplanmode`), memory (`memory`), and automation (`croncreate`, `sleep`, `pushnotification`), while withholding file edits and host shell execution.
+  Designed for general and conversational assistance. A turn here has no project, even when one is selected in the sidebar. Tools are toggled via `chatToolsEnabled` (persisted in `MacAppSettings`, default `true`):
+  - **When enabled (`chatToolsEnabled == true`)**: `AppToolCatalog.captureTurnAvailableTools` offers the `.general` tools minus `AppToolRegistry.projectOnlyToolNames`, plus user-scope custom tools and the app-level MCP servers. File, search and shell tools work in the chat's own folder (below), so `Bash`, `BashOutput` and `KillShell` are offered together.
   - **When disabled (`chatToolsEnabled == false`)**: The turn completely disables tool advertising, prompt injection, and tool call extraction (`turnAllowsToolCalls == false`).
 
 **User Controls and Settings:**
@@ -242,7 +254,7 @@ A tool profile (`AppToolProfile`) is a named set of tools a turn is offered. Def
 - **Keys.** `allowedTools` holds lowercase keys from `AppToolCatalog.profileKey(for:)`. `nil` means every tool, so Default picks up new tools without a migration. `includesMcpAndCustom` is one switch for MCP servers, the progressive-disclosure tools that front them, `codemode` and custom tools, because they are discovered at runtime. `recall_tool_output` is always on: elided results point at it.
 - **Enforcement.** `AppToolCatalog.captureTurnAvailableTools(profile:)` narrows the capture, which feeds the prompt, the native lane, the token estimate and `TurnAvailableTools.validate`. A removed tool is refused at execution. A profile never grants anything the permission engine denies. It does not apply to `SubagentRunner` or `AutomationExecutors`.
 - **Session override.** The popover edits `AppModel.toolProfileOverride` over the selected profile. It is not persisted, ends on Reset or when another profile is selected, and "Save as profile..." turns it into a custom profile.
-- **What the composer lists.** `toolGroupsForContext` shows only tools the turn's agent profile is ever offered (`offeredProfileKeys`, cached), without the workspace-rooted ones in Chat. The Settings editor (Tools tab, `ToolsSettingsPaneView`) lists every built-in because a profile is global.
+- **What the composer lists.** `toolGroupsForContext` shows only tools the turn's agent profile is ever offered (`offeredProfileKeys`, cached), without the project-only ones in Chat. The Settings editor (Tools tab, `ToolsSettingsPaneView`) lists every built-in because a profile is global.
 - **Prompt guidance.** `systemPromptAddendum` emits the TodoWrite and Subagents sections only when those tools are offered.
 
 ### Tool call normalization
@@ -250,7 +262,7 @@ A tool profile (`AppToolProfile`) is a named set of tools a turn is offered. Def
 `TurnAvailableTools.validate` used to match the tool name and every required argument exactly, which refused calls the executor would have accepted (`read` for `FileRead`, `path` or `filePath` for `file_path`). `Tools/Core/ToolCallNormalization.swift` now resolves the offered definition (exact, case-insensitive, then a family such as `read`/`read_file`/`FileRead` or `bash`/`shell`/`run_command`) and renames argument keys to the declared properties, then validation runs unchanged. The dispatch gate sets the call's name to the offered one. A canonical value is never overwritten by a synonym, and only tools the turn offered can be reached. The comparison with Claude Code, opencode and Pi, and what was deliberately not changed, is in `docs/TOOL_NAME_ALIGNMENT.md`.
 
 **Defense in Depth:**
-Even if a model in Chat mode produces a tool call targeting a file or terminal tool, `AppToolRegistry.execute` validates the presence of a project root for all names in `workspaceRootedToolNames`, refusing execution with a clear safety error.
+Even if a model in Chat mode produces a call for a project-only tool, `AppToolRegistry.execute` refuses it by name. With guardrails on, a complete native call block for a tool that was not offered is answered with the names that are, instead of being shown as raw markup (`ForgeGuardrailsEngine.unofferedCallName`).
 
 
 **Containment is on the FILE tools only.** `resolveSecurePath` refuses
@@ -1271,16 +1283,15 @@ presentation, never a gate: it scored `cat README && python3 -c '...'` as
 `.safe`. It and `isAutoApprovable` are kept apart so a display tweak
 cannot widen the gate again.
 
-**A projectless chat has no workspace, and there is no defensible
-default.** `AppToolRegistry.execute` used to root a chat with no project
+**A projectless chat must never borrow a broad folder as its workspace.**
+`AppToolRegistry.execute` used to root a chat with no project
 at `FileManager.default.homeDirectoryForCurrentUser`, narrower than the
 `currentDirectoryPath` of `/` it replaced in the way that counts least:
 `resolveSecurePath`'s containment check passes for
 `~/Library/Application Support`, browser profiles, shell history and every
-token on disk. Path-taking and process-spawning tools are refused by name
-now (`workspaceRootedToolNames`); `skill`, `todowrite` and `agent` need no
-root and still work, which is the case the fallback was really reaching
-for. (`askuserquestion`, `taskcreate` and `tasklist` were in that rootless
+token on disk. Path-taking and process-spawning tools were then refused by
+name, and now work in `ChatWorkingFolder`, an empty folder private to the
+chat (section 3). `skill`, `todowrite` and `agent` need no root. (`askuserquestion`, `taskcreate` and `tasklist` were in that rootless
 group until 2026-09-04, when their canned no-op arms were removed as the
 T5 class above.)
 

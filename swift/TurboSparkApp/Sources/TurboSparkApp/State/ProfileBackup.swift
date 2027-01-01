@@ -76,7 +76,7 @@ enum ProfileBackup {
             "settings.json", "appearance.json", "disabled_items.json",
             "granted_folders.json", "input_history.json",
         ]),
-        Category(id: "chats", ownedTopLevelNames: ["chats_archive.json"]),
+        Category(id: "chats", ownedTopLevelNames: ["chats_archive.json", "chat-folders"]),
         Category(id: "generated-images", ownedTopLevelNames: ["image-artifacts"]),
         Category(id: "attachments", ownedTopLevelNames: ["managed-attachments"]),
         Category(id: "projects", ownedTopLevelNames: ["projects_archive.json"]),

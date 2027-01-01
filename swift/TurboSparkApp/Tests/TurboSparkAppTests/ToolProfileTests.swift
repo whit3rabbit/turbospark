@@ -221,20 +221,19 @@ final class ToolProfileTests: XCTestCase {
         XCTAssertFalse(model.selectedToolProfile.isBuiltIn)
     }
 
-    func testChatListsOnlyToolsThatCanRunWithoutAWorkspace() {
+    func testChatListsOnlyToolsThatCanRunWithoutAProject() {
         let model = makeModel()
         model.interactionMode = .chat
         let chat = Set(model.toolGroupsForContext.flatMap { $0.entries.map(\.id) })
-        XCTAssertFalse(chat.contains("bash"))
-        XCTAssertFalse(chat.contains("read"))
-        XCTAssertTrue(chat.contains("websearch"))
+        XCTAssertTrue(chat.isSuperset(of: ["bash", "bashoutput", "killshell", "read", "websearch"]))
+        XCTAssertFalse(chat.contains("enterworktree"))
 
         model.interactionMode = .projects
         let project = Set(model.toolGroupsForContext.flatMap { $0.entries.map(\.id) })
         XCTAssertTrue(project.contains("bash"))
     }
 
-    func testChatOverrideDoesNotSwitchOnFileToolsInProjects() {
+    func testChatOverrideDoesNotSwitchOnProjectToolsInProjects() {
         let model = makeModel()
         model.selectToolProfile(AppToolProfile.minimalID)
         model.interactionMode = .chat
@@ -244,7 +243,7 @@ final class ToolProfileTests: XCTestCase {
         }
         model.interactionMode = .projects
         XCTAssertNotNil(model.activeToolProfile.allowedTools)
-        XCTAssertFalse(model.isToolEnabled("grep"))
+        XCTAssertFalse(model.isToolEnabled("enterworktree"))
     }
 
     func testDotIsOffWhenChatToolsAreOffOrNothingIsEnabled() {

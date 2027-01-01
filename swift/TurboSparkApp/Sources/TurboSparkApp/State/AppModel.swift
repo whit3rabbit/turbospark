@@ -762,9 +762,17 @@ public final class AppModel: ObservableObject {
     /// Web search tool toggle state in the chat bar.
     @Published public var webSearchEnabled: Bool = false
 
+    /// The project whose permissions the next turn uses. None in the Chats
+    /// view, even with a project selected: a turn there runs without one
+    /// (`turnProject`), so showing or editing that project's mode would name a
+    /// rule the turn does not follow.
+    private var permissionModeProject: AppProject? {
+        interactionMode == .projects ? selectedProject : nil
+    }
+
     /// Effective permission mode for current chat or project.
     public var effectivePermissionMode: AppPermissionMode {
-        selectedProject?.permissions.mode ?? activePermissionMode
+        permissionModeProject?.permissions.mode ?? activePermissionMode
     }
 
     /// Updates permission mode for current project or global chat.
@@ -778,7 +786,7 @@ public final class AppModel: ObservableObject {
             let sessionID = selectedChatID.uuidString
             Task { await AgentModeGate.shared.reset(sessionID: sessionID) }
         }
-        if let project = selectedProject {
+        if let project = permissionModeProject {
             var updated = project
             // The presets own only the category matrix. Deny/allow rules,
             // browser origin grants and REPL roots are owned elsewhere (the
@@ -795,7 +803,9 @@ public final class AppModel: ObservableObject {
         } else {
             activePermissionMode = mode
             persistSettings()
-            clearSessionApprovals { $0.projectID == nil }
+            // The open chat too: in the Chats view it follows this mode even
+            // when it belongs to a project.
+            clearSessionApprovals { $0.projectID == nil || $0.id == selectedChatID }
         }
     }
 

@@ -92,6 +92,41 @@ public enum ForgeGuardrailsEngine {
         return .accept
     }
 
+    /// The tool named by a complete native call block in `text` that the turn
+    /// did not offer, or nil. Blocks inside a code fence are prose: a reply
+    /// that explains the syntax is not a call.
+    static func unofferedCallName(in text: String, availableTools: TurnAvailableTools) -> String? {
+        // With nothing offered, nothing was refused.
+        guard !availableTools.definitions.isEmpty else { return nil }
+        let source = text as NSString
+        let whole = NSRange(location: 0, length: source.length)
+        // An unclosed fence runs to the end of the text, as it renders.
+        let fences = (try? NSRegularExpression(pattern: "```[\\s\\S]*?(?:```|\\z)"))?
+            .matches(in: text, range: whole).map(\.range) ?? []
+        let patterns = [
+            "<function=([a-zA-Z0-9_\\-]+)>[\\s\\S]*?</function>",
+            "<function_call\\s+name=[\"']([a-zA-Z0-9_\\-]+)[\"']>[\\s\\S]*?</function_call>",
+            "<invoke\\s+name=[\"']([a-zA-Z0-9_\\-]+)[\"']>[\\s\\S]*?</invoke>",
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            for match in regex.matches(in: text, range: whole) {
+                guard !fences.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
+                      !ToolCallParser.isPrefixedByIncompleteToolCallLabel(match.range, in: text)
+                else { continue }
+                let name = source.substring(with: match.range(at: 1))
+                if availableTools.resolvedDefinition(for: name) == nil { return name }
+            }
+        }
+        return nil
+    }
+
+    static func unofferedCallNudge(name: String, availableTools: TurnAvailableTools) -> String {
+        let names = availableTools.promptDefinitions.map { $0.function.name }.sorted()
+        return "The tool `\(name)` is not available in this chat, so it was not run. Available tools are: "
+            + "\(names.joined(separator: ", ")). Use one of them, or answer without a tool."
+    }
+
     private static func resolveSpec(named name: String, in specsByName: [String: OpenAITool]) -> OpenAITool? {
         if let exact = specsByName[name] { return exact }
         guard !name.isEmpty else { return nil }
