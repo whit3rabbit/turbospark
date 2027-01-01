@@ -3370,6 +3370,36 @@
       "notes": "NVIDIA's Mamba-2, attention and MoE hybrid: 52 layers, 128 experts top-6 on 23 of them, streamed from disk. Text only, with thinking and tool calls. Only 6 layers keep a KV cache, so memory barely grows with the window. Logits match mlx-lm on the same weights within mlx-lm's own cached-against-batched noise (docs/NEMOTRON_H_PHASE0.md). The memory oracle (nemotron_h_memory_oracle) peaks at 2,345 MiB at 8,192 context and 16 slots, and the quality gate (nemotron_h_quality_gate) holds perplexity 6.9195 and both digests. Changing an earlier message rereads the whole prompt, because the recurrent state cannot be rewound. With thinking off it sometimes answers without calling a tool it should use; with thinking on it called the right one in all six server checks. Resident experts, speculative decoding and --kv-bits are refused. The weights carry the OpenMDW-1.1 license."
     },
     {
+      "alias": "nemotron-cascade3-q4km",
+      "released": "2026-12-18",
+      "upstream": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
+      "name": "Nemotron Labs Cascade 3 30B-A3B (Q4_K_M GGUF: Q5_0 and Q8_0 experts)",
+      "family": "nemotron_h",
+      "source": {
+        "kind": "gguf",
+        "repo": "bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
+        "revision": "c7f1d2f6a84bee199e8f31f2d7ae92b308beb1f5",
+        "file": "Nemotron-Labs-Cascade-3-30B-A3B-Q4_K_M.gguf"
+      },
+      "sidecars": {
+        "repo": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+        "revision": "4c140920741482913ea9cc9071387fba1395e226",
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "download_bytes": 24725747968,
+      "install_bytes": 25010000000,
+      "status": "verified",
+      "gates": [
+        "nemotron_h_gguf_quality_gate"
+      ],
+      "notes": "The same model as nemotron-cascade3 from bartowski's Q4_K_M GGUF, 7 GB larger. This model's tensor sizes do not fit K-quant blocks, so the routed experts in this file are Q5_0 and Q8_0, 8.3 MiB each against 5.4 for the MLX install, and the default expert slots take about 1 GB more memory. Logits match llama.cpp on the same file within llama.cpp's own cached-against-batched noise, and chunked prefill is bit-identical to a token walk (docs/NEMOTRON_H_PHASE0.md). The quality gate (nemotron_h_gguf_quality_gate) holds perplexity 6.6347 and both digests. No memory or speed row is frozen yet. The tokenizer and chat template come from the MLX repo. Turn thinking on for tool use, as with nemotron-cascade3. Resident experts, speculative decoding and --kv-bits are refused. The weights carry the OpenMDW-1.1 license."
+    },
+    {
       "alias": "inkling2-mini-vision-tower",
       "kind": "vision-tower",
       "name": "Inkling 2 Mini vision tower (FP16, sidecar)",
