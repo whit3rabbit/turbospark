@@ -173,6 +173,14 @@ fn build_staged(
         let index_name = resolve_component_index(&component_path, preferred_index);
         let report =
             crate::packed::pack_component(&component_path, &index_name, &components.join(name))?;
+        // Nothing reads the packed weights of a family only MLX can run: it
+        // opens the source tree the installer keeps. The index stays, since
+        // the manifest describes the tensors from it.
+        if !image_family_for_model_id(&spec.model_id).has_native_runtime() {
+            let data = components.join(name).join(crate::packed::PACKED_DATA_NAME);
+            fs::remove_file(&data)
+                .map_err(|e| format!("failed to remove {}: {e}", data.display()))?;
+        }
         component_reports.insert(name.to_string(), report);
     }
 
