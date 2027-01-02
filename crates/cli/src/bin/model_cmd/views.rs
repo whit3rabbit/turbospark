@@ -354,6 +354,17 @@ pub fn show(catalog: &Catalog, store: &Store, name: &str, options: &Options) -> 
                 .unwrap_or_default();
             field("mtp head", format!("{} @ {}{file}", mtp.repo, mtp.revision));
         }
+        if let Some(adapter) = &entry.adapter {
+            let dir = adapter
+                .dir
+                .as_deref()
+                .map(|d| format!(": {d}/"))
+                .unwrap_or_default();
+            field(
+                "adapter",
+                format!("{} @ {}{dir}", adapter.repo, adapter.revision),
+            );
+        }
         if let Some(draft) = &entry.dflash2 {
             field("dflash2", format!("{} @ {}", draft.repo, draft.revision));
         }

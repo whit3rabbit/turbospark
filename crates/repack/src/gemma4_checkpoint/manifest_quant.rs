@@ -467,4 +467,30 @@ mod qwen_gdn_dense_written_width_tests {
             assert_eq!(m[slot]["groupSize"], 64, "{slot}");
         }
     }
+
+    /// Ajax-9B's 4-bit build: 8-bit default, 4-bit group-128 matrices and a
+    /// 4-bit group-32 embedding, which is stored as Q4_1.
+    #[test]
+    fn a_group_32_embedding_is_admitted_and_a_group_32_projection_is_not() {
+        let json = |name: &str| {
+            format!(
+                r#"{{"quantization": {{"group_size": 64, "bits": 8, "mode": "affine",
+                "language_model.model.layers.0.mlp.up_proj": {{"group_size": 128, "bits": 4}},
+                "{name}": {{"group_size": 32, "bits": 4}}}}}}"#
+            )
+        };
+        let quant =
+            parse_qwen_gdn_dense_quantization(&json("language_model.model.embed_tokens")).unwrap();
+        assert_eq!(quant.group_for("language_model.model.embed_tokens"), 32);
+        assert_eq!(
+            quant.group_for("language_model.model.layers.0.mlp.up_proj"),
+            128
+        );
+        let m = manifest_quant_for(&quant, ModelFamily::QwenGdnDense, false);
+        assert_eq!(m["embedding"]["weightBits"], 4);
+        let err =
+            parse_qwen_gdn_dense_quantization(&json("language_model.model.layers.0.mlp.gate_proj"))
+                .unwrap_err();
+        assert!(err.to_string().contains("at group 32"), "{err}");
+    }
 }

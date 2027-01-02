@@ -93,9 +93,9 @@ pub struct InstallPlan {
     /// [`crate::entry::MtpSource`]. `None` for a probed repository: a probe
     /// has no catalog-curated pairing to offer.
     pub mtp: Option<RepoRef>,
-    /// The head GGUF inside `mtp`, for a GGUF row whose head is grafted onto
-    /// the trunk install rather than merged into the walk
-    /// ([`crate::entry::MtpSource::file`]). `None` whenever `mtp` is.
+    /// The head's own file inside `mtp` ([`crate::entry::MtpSource::file`]):
+    /// grafted onto a GGUF trunk, merged into an MLX walk. `None` whenever
+    /// `mtp` is.
     pub mtp_file: Option<String>,
     /// An EXISTING install to reuse the trunk's resident bytes from, rather
     /// than re-streaming them over the network, when `mtp` is set. `None` by
@@ -105,10 +105,14 @@ pub struct InstallPlan {
     /// this struct does not validate that itself, since it has no `Store` to
     /// check against.
     pub reuse_trunk_from: Option<PathBuf>,
-    /// A PEFT LoRA adapter repository to merge into `weights` (the base)
-    /// while streaming. `Some` forces quantize-on-install, because the base
-    /// ships unquantized. See `repack::lora_merge`.
+    /// A LoRA adapter repository to merge into `weights` (the base) while
+    /// streaming. An unquantized base is merged and then quantized on
+    /// install (`repack::lora_merge`); a quantized one is merged in place
+    /// (`repack::lora_merge_quantized`).
     pub adapter: Option<RepoRef>,
+    /// The folder of `adapter` holding its files, when not the root
+    /// ([`crate::entry::AdapterSource::dir`]).
+    pub adapter_dir: Option<String>,
     /// True for a vision-tower-ONLY install (vision memory sidecar, part
     /// A5): no tokenizer to verify, no weight-file walk, the sidecar writer
     /// instead of a family writer, and [`crate::install::gate`]'s probe
@@ -153,7 +157,11 @@ impl InstallPlan {
                 .map(|m| RepoRef::new(&m.repo, &m.revision)),
             mtp_file: entry.mtp.as_ref().and_then(|m| m.file.clone()),
             reuse_trunk_from: None,
-            adapter: None,
+            adapter: entry
+                .adapter
+                .as_ref()
+                .map(|a| RepoRef::new(&a.repo, &a.revision)),
+            adapter_dir: entry.adapter.as_ref().and_then(|a| a.dir.clone()),
             vision_only: entry.kind == EntryKind::VisionTower,
             vision_file: None,
             vision_base_size: entry.vision_base_size,
@@ -189,6 +197,7 @@ impl InstallPlan {
             status: "unlisted".to_string(),
             reuse_trunk_from: None,
             adapter: report.adapter.clone(),
+            adapter_dir: None,
             // A probe has no catalog row to read a curated pairing off, and
             // inventing one from a bare `--repo` argument would guess at a
             // second repository nobody named.
@@ -222,6 +231,7 @@ impl InstallPlan {
             mtp_file: None,
             reuse_trunk_from: None,
             adapter: None,
+            adapter_dir: None,
             vision_only: true,
             vision_file,
             vision_base_size: None,
@@ -832,13 +842,18 @@ pub fn gate(
         ));
         return Ok(vision_tower_stub_report(plan));
     }
-    let report = probe_as(
+    let mut report = probe_as(
         client,
         &plan.weights,
         plan.file.as_deref(),
         Some(&plan.sidecars),
         Some(plan.kind),
     )?;
+    // The probe sees a repository, not the plan that merges its adapter.
+    if let (Some(adapter), Some(dir)) = (&plan.adapter, &plan.adapter_dir) {
+        let merged = crate::probe::unapplied_adapter_warning(adapter, dir);
+        report.warnings.retain(|w| *w != merged);
+    }
     match (&report.verdict, force) {
         (Verdict::Runnable, _) => Ok(report),
         (Verdict::Refused(why), true) => {
@@ -1281,6 +1296,7 @@ mod vision_gate_tests {
             released: None,
             upstream: None,
             mtp: None,
+            adapter: None,
             dflash2: None,
             featured_rank: None,
             vision_base_size: None,

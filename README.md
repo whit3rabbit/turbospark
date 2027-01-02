@@ -289,6 +289,7 @@ Dense models do not stream, so budget roughly the on-disk size plus KV and scrat
 | Ternary-Bonsai 2 27B | 2-bit affine, Hadamard-folded | MLX | ~8 GB | newest of the line |
 | Ornith-1.5 9B | Q8_0 | GGUF | ~10 GB | |
 | Marlin 4B / 9B (`marlin4b-mtp`, `marlin9b-mtp`) | INT4 (group 64) | MLX | ~2.5 / 5.2 GB | Qwen3.5 fine-tunes for short reasoning, with MTP speculative decode; Q4_K_M GGUFs as `marlin4b` and `marlin9b` |
+| Ajax 9B (`ajax-9b-4bit`, `ajax-9b-8bit`) | 4/8-bit mix or INT8 | MLX | ~6.9 / 9.7 GB | Qwen3.5 agent fine-tune with refusals removed, with MTP speculative decode; its publisher recommends it only for the Odysseus app |
 | Qwen2.5 7B Instruct | INT4 / Q3_K_M / Q4_K_M | MLX + GGUF | ~4-5 GB | |
 | Qwen3-VL 4B Instruct | INT4 (group 64) | MLX | ~2.3 GB | text trunk, with image input via the combined deepstack install (~2.9 GB) |
 | Muse Glimmer 30B | INT4 (group 64) | MLX | ~16 GB | |

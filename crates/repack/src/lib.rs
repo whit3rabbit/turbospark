@@ -43,6 +43,7 @@ mod install_verifier;
 mod lfm3_config;
 mod llama_config;
 pub mod lora_merge;
+pub mod lora_merge_quantized;
 mod manifest_peek;
 mod mistral5_config;
 mod museglimmer_config;

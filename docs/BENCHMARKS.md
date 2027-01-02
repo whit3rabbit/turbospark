@@ -2927,3 +2927,32 @@ TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturb
 - **Discarded readings.** A second pass ran beside other work (load average up to
   26) and read 10-25% slower. Its digests and perplexities still matched, and its
   timings were retaken.
+
+## Ajax 9B (`qwen35`)
+
+`pewdsiepie/Ajax-9B-MLX-4bit` @ `7658b6ee` and `-8bit` @ `06f27566`, Apple M4
+Max, release, 4,096 context, 2027-01-02. Both installs merge the repository's
+LoRA adapter and carry its MTP head. **On battery, with other sessions' builds
+running**, which digests, perplexity and KL do not depend on. Speed and memory
+do, so neither has a row: run them on AC on a quiet host.
+
+```sh
+TURBOSPARK_AJAX9B_4BIT_INSTALL_DIR=~/.turbospark/models/text/ajax-9b-4bit.gturbo \
+  cargo test -p turbospark-bench --test ajax_quality_gate --release -- --ignored --nocapture
+```
+
+| Reading | `ajax-9b-4bit` | `ajax-9b-8bit` |
+| --- | ---: | ---: |
+| Reference perplexity | 7.9374 | 7.1258 |
+| Greedy digest | `9a9a9b43` | `69ff4e34` |
+| Sampled digest | `de91c867` | `ec1b8187` |
+| KL against mlx-lm, adapter live | 0.0014, 97.7% top-1 | 0.0011, 97.4% top-1 |
+| mlx-lm batched against cached (floor) | 0.0013, 98.8% | 0.0011, 98.4% |
+
+- **The reference is the publisher's setup**: the same quantized weights with
+  the adapter live (`scripts/kld.py`, 573 rows). The install has it merged, so
+  the KL includes the merge ([recipes compared](LORA_MERGE.md#merging-into-an-already-quantized-base)).
+- **These were the first INT8 trunks to speculate.** The batched verify's dtype
+  list left INT8 out, although its kernel is bit-exact against the GEMV.
+  `mtp_generation_gate` is lossless at blocks 2 and 4 on both installs. It read
+  1.79x and 1.56x at block 2 on its one prompt, which is not a tslab verdict.

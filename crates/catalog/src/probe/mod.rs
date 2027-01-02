@@ -130,7 +130,11 @@ pub fn probe_as(
     } else if is_peft_adapter(&files) {
         probe_adapter(client, repo)?
     } else if has_safetensors {
-        probe_safetensors(client, repo, &files)?
+        let mut report = probe_safetensors(client, repo, &files)?;
+        if let Some(dir) = bundled_adapter(&files) {
+            report.warnings.push(unapplied_adapter_warning(repo, dir));
+        }
+        report
     } else {
         return Err(format!(
             "{repo} has neither a .gguf nor a .safetensors file that holds a model, so \
@@ -179,6 +183,30 @@ pub fn probe_as(
         sidecar_repo.unwrap_or(repo),
     );
     Ok(report)
+}
+
+/// What a pull of `repo` leaves out when it does not merge the LoRA in `dir`.
+/// [`crate::install::gate`] drops this exact text for a plan that does.
+pub(crate) fn unapplied_adapter_warning(repo: &RepoRef, dir: &str) -> String {
+    format!(
+        "{repo} keeps a LoRA adapter in {dir}/, and this install does not apply it, so the \
+         result can differ from the model the card describes. If the catalog lists this model \
+         (`turbospark-model list`), pull it by its alias, which merges the adapter."
+    )
+}
+
+/// The folder of a repository that ships a LoRA beside its own weights.
+/// `--repo` installs the weights alone, and the result talks like a finished
+/// model, so the probe has to say what is missing.
+fn bundled_adapter(files: &[String]) -> Option<&str> {
+    files.iter().find_map(|f| {
+        let dir = f.strip_suffix("/adapter_config.json")?;
+        // The base's own adapter names MLX or PEFT weights at this level; a
+        // router or other add-on sits deeper.
+        let has = |n: &str| files.iter().any(|x| *x == format!("{dir}/{n}"));
+        (!dir.contains('/') && (has("adapters.safetensors") || has("adapter_model.safetensors")))
+            .then_some(dir)
+    })
 }
 
 /// A PEFT adapter repository: the adapter files and no `config.json` of its
@@ -483,6 +511,39 @@ mod select_format_tests {
         assert_eq!(
             select_format(&files, Some("typo.safetensors"), None),
             (Some("typo.safetensors"), false)
+        );
+    }
+}
+
+#[cfg(test)]
+mod bundled_adapter_tests {
+    use super::bundled_adapter;
+
+    /// The file lists of `pewdsiepie/Ajax-9B-MLX-4bit` and its siblings.
+    #[test]
+    fn a_folder_holding_both_adapter_files_is_found_and_a_nested_one_is_not() {
+        let find = |names: &[&str]| {
+            let files: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            bundled_adapter(&files).map(str::to_string)
+        };
+        let config = "ajax-adapter/adapter_config.json";
+        for weights in ["adapters.safetensors", "adapter_model.safetensors"] {
+            assert_eq!(
+                find(&[
+                    "model.safetensors",
+                    config,
+                    &format!("ajax-adapter/{weights}")
+                ]),
+                Some("ajax-adapter".to_string())
+            );
+        }
+        assert_eq!(find(&["model.safetensors", config]), None);
+        assert_eq!(
+            find(&[
+                "router/add-on/adapter_config.json",
+                "router/add-on/adapters.safetensors"
+            ]),
+            None
         );
     }
 }

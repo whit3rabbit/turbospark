@@ -536,6 +536,7 @@ fn pass_through_packed_impl(
             rows as usize,
             cols as usize,
             bits,
+            name.ends_with("embed_tokens.weight"),
         )?;
         let dim = |v: u64| u32::try_from(v).map_err(|_| overflow());
         return Ok((
@@ -610,10 +611,15 @@ const Q4_1_BYTES: usize = 20;
 /// merging two groups would requantize.
 ///
 /// A scale or bias FP16 cannot hold exactly is REFUSED, so the written
-/// tensor always dequantizes to the source's values.
+/// tensor always dequantizes to the source's values. `round_tiny` lifts that
+/// for values below FP16's normal range (2^-14), which round by 2^-25 at
+/// most. Only an embedding table asks for it: Ajax-9B's has 461 such values
+/// in 64 million, the largest 7e-6, and the norm that reads a row floors its
+/// mean square at 1e-6.
 ///
 /// The caller has checked `rows * cols` against the packed and companion
 /// lengths at the source shape.
+#[allow(clippy::too_many_arguments)]
 fn affine_g32_to_q4_1(
     tensor: &str,
     packed: &[u8],
@@ -622,11 +628,15 @@ fn affine_g32_to_q4_1(
     rows: usize,
     cols: usize,
     bits: u32,
+    round_tiny: bool,
 ) -> Result<Vec<u8>, Gemma4Error> {
+    const FP16_MIN_NORMAL: f32 = 1.0 / 16384.0;
     let exact = |v: u16| -> Result<[u8; 2], Gemma4Error> {
         let value = compute::bf16_to_f32(v);
         let half = compute::quant_1bit::f32_to_f16(value);
-        if compute::quant_1bit::f16_to_f32(half).to_bits() != value.to_bits() {
+        if compute::quant_1bit::f16_to_f32(half).to_bits() != value.to_bits()
+            && !(round_tiny && value.abs() < FP16_MIN_NORMAL)
+        {
             return Err(Gemma4Error::UnsupportedDtype {
                 tensor: tensor.to_string(),
                 dtype: format!(
@@ -857,7 +867,8 @@ mod reexpress_tests {
                     .collect()
             };
             let (scales, biases) = (plane(0.01, 0.003), plane(-0.2, 0.01));
-            let out = affine_g32_to_q4_1("t", &packed, &scales, &biases, rows, cols, bits).unwrap();
+            let out = affine_g32_to_q4_1("t", &packed, &scales, &biases, rows, cols, bits, false)
+                .unwrap();
             assert_eq!(out.len(), rows * groups * Q4_1_BYTES);
             for r in 0..rows {
                 let want = compute::dequant_ngram_row_bits(
@@ -883,10 +894,24 @@ mod reexpress_tests {
         let tiny = compute::f32_to_bf16(1e-12);
         let packed = [0x53u8; 12];
         for (s, b) in [(tiny, good), (good, tiny)] {
-            let err = affine_g32_to_q4_1("layer.w", &packed, &[s], &[b], 1, 32, 3).unwrap_err();
+            let err =
+                affine_g32_to_q4_1("layer.w", &packed, &[s], &[b], 1, 32, 3, false).unwrap_err();
             assert!(err.to_string().contains("not exact in FP16"), "{err}");
         }
-        assert!(affine_g32_to_q4_1("layer.w", &packed, &[good], &[good], 1, 32, 3).is_ok());
+        let run = |s, b, tiny_ok| {
+            affine_g32_to_q4_1("layer.w", &packed, &[s], &[b], 1, 32, 3, tiny_ok)
+                .map(|out| compute::dequantize_q4_1(&out, 32))
+        };
+        let exact = run(good, good, false).unwrap();
+        // An embedding table takes the rounding, and a value FP16 cannot
+        // reach at all is still refused there.
+        let small = compute::f32_to_bf16(1.72e-6);
+        assert!(run(good, small, false).is_err());
+        let bias = compute::bf16_to_f32(good) - compute::bf16_to_f32(small);
+        for (got, e) in run(good, small, true).unwrap().iter().zip(&exact) {
+            assert!((e - got - bias).abs() < 4e-8, "{got} vs {e}");
+        }
+        assert!(run(compute::f32_to_bf16(1e6), good, true).is_err());
     }
 
     #[test]

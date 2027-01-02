@@ -464,8 +464,35 @@ fn the_qwen4_mtp_row_pins_the_head_file_at_its_own_revision() {
     assert!(plain.mtp.is_some() && plain.mtp_file.is_none());
 }
 
-/// A head file is a GGUF graft: refused on an MLX row and on a non-GGUF name,
-/// and without a file the same-repository rule still holds.
+/// Ajax keeps its adapter and its head in the weights' own repository, so a
+/// row that dropped either would still install and talk.
+#[test]
+fn the_ajax_rows_merge_their_adapter_and_carry_their_head() {
+    let catalog = Catalog::embedded().unwrap();
+    for alias in ["ajax-9b-4bit", "ajax-9b-8bit"] {
+        let row = catalog.get(alias).expect(alias);
+        let plan = turbospark_catalog::InstallPlan::from_entry(row);
+        assert_eq!(plan.adapter.as_ref(), Some(&plan.weights), "{alias}");
+        assert_eq!(plan.adapter_dir.as_deref(), Some("ajax-adapter"));
+        assert_eq!(plan.mtp.as_ref(), Some(&plan.weights), "{alias}");
+        assert_eq!(plan.mtp_file.as_deref(), Some("mtp.safetensors"));
+        let mut gguf = row.clone();
+        gguf.source.kind = SourceKind::Gguf;
+        gguf.source.file = Some("m.gguf".to_string());
+        gguf.sidecars.repo = Some(row.source.repo.clone());
+        gguf.sidecars.revision = Some(row.source.revision.clone());
+        gguf.mtp = None;
+        let err = gguf.validate().unwrap_err();
+        assert!(err.contains("mlx model row only"), "{err}");
+    }
+    assert_eq!(
+        catalog.resolve_name("ajax").map(|e| e.alias.as_str()),
+        Some("ajax-9b-4bit")
+    );
+}
+
+/// A head file is in its row's own format, GGUF or safetensors, and without a
+/// file the same-repository rule still holds.
 #[test]
 fn an_mtp_file_is_validated_against_the_row_kind() {
     let row = |kind: &str, file: Option<&str>, mtp_repo: &str| {
@@ -504,9 +531,10 @@ fn an_mtp_file_is_validated_against_the_row_kind() {
     };
     assert!(load(row("gguf", Some("MTP/h.gguf"), "o/trunk")).is_ok());
     let mlx = load(row("mlx", Some("MTP/h.gguf"), "o/trunk")).unwrap_err();
-    assert!(mlx.contains("only a gguf row"), "{mlx}");
+    assert!(mlx.contains("not a .safetensors file"), "{mlx}");
+    assert!(load(row("mlx", Some("mtp.safetensors"), "o/trunk")).is_ok());
     let not_gguf = load(row("gguf", Some("MTP/h.bin"), "o/trunk")).unwrap_err();
-    assert!(not_gguf.contains("only a gguf row"), "{not_gguf}");
+    assert!(not_gguf.contains("not a .gguf file"), "{not_gguf}");
     let same_repo = load(row("gguf", None, "o/trunk")).unwrap_err();
     assert!(same_repo.contains("same repository"), "{same_repo}");
 }
