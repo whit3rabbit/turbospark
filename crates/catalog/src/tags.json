@@ -1,6 +1,9 @@
 {
   "schema_version": 1,
   "tags": {
+    "ajax": "ajax-9b-4bit",
+    "ajax:9b": "ajax-9b-4bit",
+    "ajax:9b-8bit": "ajax-9b-8bit",
     "bonsai:27b-1bit": "bonsai27b",
     "bonsai:27b-ternary": "ternary27b",
     "bonsai2:27b": "bonsai2",

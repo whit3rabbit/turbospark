@@ -612,6 +612,7 @@ mod cancel_tests {
             mtp_file: None,
             reuse_trunk_from: None,
             adapter: None,
+            adapter_dir: None,
             vision_only: false,
             vision_file: None,
             vision_base_size: None,

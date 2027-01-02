@@ -64,7 +64,8 @@ pub use catalog::{Catalog, SCHEMA_VERSION};
 pub use check::{arch_hint, check_repo, ArchHint, CheckState, RepoCheck};
 pub use embedding::{EmbeddingCatalog, EmbeddingProfile};
 pub use entry::{
-    CatalogEntry, EntryKind, Measured, MtpSource, Sidecars, Source, SourceKind, Status,
+    AdapterSource, CatalogEntry, EntryKind, Measured, MtpSource, Sidecars, Source, SourceKind,
+    Status,
 };
 pub use gguf_head_graft::{interrupted_graft_leftovers, restore_interrupted_graft};
 pub use hf::{hf_endpoint, set_hf_endpoint_override, Client, PopularRepo, RepoFile, RepoRef};

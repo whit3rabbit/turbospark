@@ -583,10 +583,10 @@ enum Plane {
     Biases,
 }
 
-struct Quantized {
-    weight: Vec<u8>,
-    scales: Vec<u8>,
-    biases: Vec<u8>,
+pub(crate) struct Quantized {
+    pub(crate) weight: Vec<u8>,
+    pub(crate) scales: Vec<u8>,
+    pub(crate) biases: Vec<u8>,
 }
 
 /// One shard as the walk should see it.
@@ -657,7 +657,13 @@ impl<'a> QuantizedShard<'a> {
 }
 
 /// Quantize a row-major `rows x cols` matrix, rows split across threads.
-fn quantize_matrix(dtype: &str, raw: &[u8], rows: usize, cols: usize, bits: u32) -> Quantized {
+pub(crate) fn quantize_matrix(
+    dtype: &str,
+    raw: &[u8],
+    rows: usize,
+    cols: usize,
+    bits: u32,
+) -> Quantized {
     let eb = if dtype == "F32" { 4 } else { 2 };
     let row_w = cols * bits as usize / 8;
     let row_g = cols / group_for(bits) as usize * 2;

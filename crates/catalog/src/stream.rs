@@ -441,7 +441,14 @@ fn walk_mlx(
             "reusing the trunk already installed at {}",
             existing_dir.display()
         ));
-        let head_pairs = fetch_mtp_shards(mtp, client, byte_progress, cancel, cache.as_deref())?;
+        let head_pairs = fetch_mtp_shards(
+            mtp,
+            plan.mtp_file.as_deref(),
+            client,
+            byte_progress,
+            cancel,
+            cache.as_deref(),
+        )?;
         let mtp_base_names: Vec<String> = head_pairs
             .iter()
             .flat_map(|(h, _)| h.tensors.keys().cloned())
@@ -499,26 +506,19 @@ fn walk_mlx(
 
     // A LoRA adapter merges into the base's BF16 bytes, so it is located
     // against the HF spelling and BEFORE the headers are renamed below (byte
-    // ranges survive the rename; names do not). The base ships unquantized,
-    // so the quantize-on-install path above is already the one taken.
+    // ranges survive the rename; names do not). An already-quantized base is
+    // merged further down instead, by the names the walk itself reads.
     let lora = match &plan.adapter {
-        Some(adapter) => {
-            if quantize_on_install.is_none() {
-                return Err(format!(
-                    "{}: an adapter merges into an unquantized base, but this checkpoint \
-                     already declares a quantization block",
-                    plan.weights
-                ));
-            }
-            Some(load_lora_adapter(
-                adapter,
-                &headers,
-                client,
-                byte_progress,
-                cancel,
-                progress,
-            )?)
-        }
+        Some(adapter) => Some(load_lora_adapter(
+            adapter,
+            plan.adapter_dir.as_deref(),
+            quantize_on_install.is_none(),
+            &headers,
+            client,
+            byte_progress,
+            cancel,
+            progress,
+        )?),
         None => None,
     };
 
@@ -693,9 +693,14 @@ fn walk_mlx(
         progress(&format!(
             "fetching the multi-token-prediction head from {mtp}"
         ));
-        for (header, source) in
-            fetch_mtp_shards(mtp, client, byte_progress, cancel, cache.as_deref())?
-        {
+        for (header, source) in fetch_mtp_shards(
+            mtp,
+            plan.mtp_file.as_deref(),
+            client,
+            byte_progress,
+            cancel,
+            cache.as_deref(),
+        )? {
             headers.push(header);
             sources.push(source);
         }
@@ -712,14 +717,14 @@ fn walk_mlx(
     // shards pushed after them are never merged: the adapter does not touch
     // `mtp.*`.
     let merged: Vec<repack::lora_merge::LoraMergedSource> = match &lora {
-        Some((adapter, targets)) => targets
+        Some((adapter, targets)) if quantize_on_install.is_some() => targets
             .iter()
             .enumerate()
             .map(|(i, t)| {
                 repack::lora_merge::LoraMergedSource::new(&sources[i], adapter, t.clone())
             })
             .collect(),
-        None => Vec::new(),
+        _ => Vec::new(),
     };
     let source_refs: Vec<&dyn RangeSource> = sources
         .iter()
@@ -785,12 +790,31 @@ fn walk_mlx(
         }
         _ => None,
     };
-    let shard_pairs: Vec<(&SafetensorsHeader, &dyn RangeSource)> = match &quantized {
-        Some(v) => v
+    let requantized = match &lora {
+        Some((adapter, _)) if quantize_on_install.is_none() => Some(
+            repack::lora_merge_quantized::merge_into_quantized_shards(
+                &headers,
+                &source_refs,
+                adapter,
+                &quant,
+            )
+            .map_err(|e| format!("{}: {e}", plan.weights))?,
+        ),
+        _ => None,
+    };
+    let shard_pairs: Vec<(&SafetensorsHeader, &dyn RangeSource)> = match (&quantized, &requantized)
+    {
+        (Some(v), _) => v
             .iter()
             .map(|s| (s.header(), s as &dyn RangeSource))
             .collect(),
-        None => headers.iter().zip(source_refs.iter().copied()).collect(),
+        // The merge moves no tensor, so the base's own headers describe it.
+        (None, Some(v)) => headers
+            .iter()
+            .zip(v)
+            .map(|(h, s)| (h, s as &dyn RangeSource))
+            .collect(),
+        (None, None) => headers.iter().zip(source_refs.iter().copied()).collect(),
     };
     let shards = Gemma4Shards::new(shard_pairs).map_err(|e| format!("checkpoint shards: {e}"))?;
 
@@ -1422,11 +1446,18 @@ fn write_vision_preprocessor(
 /// Download a PEFT adapter, check it against the base shard headers, and
 /// locate its targets per shard (`headers` order).
 ///
+/// `dir` is the adapter's folder inside its repository. A `quantized` base
+/// gets no float targets: `repack::lora_merge_quantized` matches the modules
+/// against the base triples itself.
+///
 /// The adapter file is read whole in one request (~640 MB for a 27B r=32
 /// adapter) rather than per factor, and its factors are decoded to f32
 /// (~1.3 GB held for the walk) so the merge never touches the network again.
+#[allow(clippy::too_many_arguments)]
 fn load_lora_adapter(
     adapter: &RepoRef,
+    dir: Option<&str>,
+    quantized: bool,
     headers: &[SafetensorsHeader],
     client: &Client,
     byte_progress: Option<&ByteProgressCallback>,
@@ -1440,12 +1471,16 @@ fn load_lora_adapter(
     String,
 > {
     progress(&format!("fetching the LoRA adapter {adapter}"));
-    let cfg_text = String::from_utf8(client.get(&adapter.file_url("adapter_config.json"))?)
+    let file = |name: &str| match dir {
+        Some(dir) => adapter.file_url(&format!("{dir}/{name}")),
+        None => adapter.file_url(name),
+    };
+    let cfg_text = String::from_utf8(client.get(&file("adapter_config.json"))?)
         .map_err(|e| format!("{adapter}: adapter_config.json is not UTF-8: {e}"))?;
-    let cfg = repack::lora_merge::parse_adapter_config(&cfg_text)
+    let (format, cfg) = repack::lora_merge::parse_any_adapter_config(&cfg_text)
         .map_err(|e| format!("{adapter}: {e}"))?;
     let source = range_source(
-        adapter.file_url("adapter_model.safetensors"),
+        file(format.weights_file()),
         byte_progress,
         client,
         cancel,
@@ -1463,12 +1498,22 @@ fn load_lora_adapter(
     let bytes = source
         .read_range(0, end)
         .map_err(|e| format!("{adapter}: reading the adapter: {e}"))?;
-    let loaded = repack::lora_merge::LoraAdapter::load(
+    let loaded = repack::lora_merge::LoraAdapter::load_any(
+        format,
         &cfg,
         &header,
         &repack::MemoryRangeSource::new(&bytes),
     )
     .map_err(|e| format!("{adapter}: {e}"))?;
+    progress(&format!(
+        "merging {} LoRA modules (rank {}, multiplier {}) into the base as it streams",
+        loaded.len(),
+        cfg.rank,
+        cfg.scaling()
+    ));
+    if quantized {
+        return Ok((loaded, Vec::new()));
+    }
     loaded
         .check_against(headers)
         .map_err(|e| format!("{adapter}: {e}"))?;
@@ -1483,17 +1528,14 @@ fn load_lora_adapter(
             loaded.len()
         ));
     }
-    progress(&format!(
-        "merging {} LoRA modules (rank {}, alpha {}) into the base as it streams",
-        loaded.len(),
-        cfg.rank,
-        cfg.alpha
-    ));
     Ok((loaded, targets))
 }
 
+/// The multi-token-prediction head's shard(s), or `file` when the repository's
+/// index does not list the head.
 fn fetch_mtp_shards(
     mtp: &RepoRef,
+    file: Option<&str>,
     client: &Client,
     byte_progress: Option<&ByteProgressCallback>,
     cancel: Option<&CancelFlag>,
@@ -1502,7 +1544,7 @@ fn fetch_mtp_shards(
     let shards = fetch_prefixed_shards(
         mtp,
         &[repack::MTP_PREFIX],
-        None,
+        file,
         client,
         byte_progress,
         cancel,

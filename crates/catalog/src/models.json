@@ -1065,6 +1065,91 @@
       "notes": "The recommended Marlin 9B. Quantized to INT4 group 64 while it installs from the publisher's BF16 weights, so the download is 17.9 GB for a 5.2 GB install. Marlin publishes no multi-token-prediction head, so the head comes from Qwen/Qwen3.5-9B, the model it was tuned from; the trunk verifies every draft, so the borrowed head changes speed and not output (mtp_generation_gate: lossless at blocks 2 and 4). The trunk accepts 1.77 of 2 drafts per round, and tslab measured block 2 at +24.0% over plain decode (3 clean pairs, medium-review, 256 tokens). Reads a 2,940-token prompt in 5.5-5.8 s against 65 s for the 9B GGUF row. No cross-engine KL on this row; its 4B sibling has one. The publisher's soft decoding (k=8) is not implemented."
     },
     {
+      "alias": "ajax-9b-4bit",
+      "released": "2027-01-01",
+      "upstream": "pewdsiepie/Ajax-9B",
+      "featured_rank": 10,
+      "name": "Ajax 9B (MLX 4/8-bit mix) + MTP head",
+      "family": "qwen35",
+      "source": {
+        "kind": "mlx",
+        "repo": "pewdsiepie/Ajax-9B-MLX-4bit",
+        "revision": "7658b6ee22dc472c60df5a4b22c12c61dd859425",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "mtp": {
+        "repo": "pewdsiepie/Ajax-9B-MLX-4bit",
+        "revision": "7658b6ee22dc472c60df5a4b22c12c61dd859425",
+        "file": "mtp.safetensors"
+      },
+      "adapter": {
+        "repo": "pewdsiepie/Ajax-9B-MLX-4bit",
+        "revision": "7658b6ee22dc472c60df5a4b22c12c61dd859425",
+        "dir": "ajax-adapter"
+      },
+      "download_bytes": 8381254256,
+      "install_bytes": 6940000000,
+      "status": "verified",
+      "gates": [
+        "ajax_quality_gate",
+        "mtp_generation_gate"
+      ],
+      "measured": [],
+      "notes": "The recommended Ajax 9B: a Qwen3.5-9B agent fine-tune, 8-bit with GPTQ 4-bit in 84 of its 96 MLP matrices and 21 linear-attention outputs, plus its own MTP head. The publisher recommends Ajax only for its own app, Odysseus, whose tools it was trained on, and removed the model's refusals. The repository keeps a LoRA adapter the card calls always needed; this row merges it while installing, and a --repo pull does not. The 4-bit matrices keep the publisher's codes, because requantizing them costs more than the adapter adds (docs/LORA_MERGE.md). KL against mlx-lm running the same weights with the adapter live (573 rows, 2027-01-02): 0.0014 mean nats at 97.7% top-1, against mlx-lm's own shape floor of 0.0013. mtp_generation_gate is lossless at blocks 2 and 4. Tool calls round-trip over HTTP. Text only: the repository's vision tower is not installed. No speed or memory row yet: the gates ran on battery with other work on the host."
+    },
+    {
+      "alias": "ajax-9b-8bit",
+      "released": "2027-01-01",
+      "upstream": "pewdsiepie/Ajax-9B",
+      "name": "Ajax 9B (MLX INT8, group 64) + MTP head",
+      "family": "qwen35",
+      "source": {
+        "kind": "mlx",
+        "repo": "pewdsiepie/Ajax-9B-MLX-8bit",
+        "revision": "06f2756603e6eb3138f7938085baeefb88a55ffb",
+        "file": null
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json"
+        ]
+      },
+      "mtp": {
+        "repo": "pewdsiepie/Ajax-9B-MLX-8bit",
+        "revision": "06f2756603e6eb3138f7938085baeefb88a55ffb",
+        "file": "mtp.safetensors"
+      },
+      "adapter": {
+        "repo": "pewdsiepie/Ajax-9B-MLX-8bit",
+        "revision": "06f2756603e6eb3138f7938085baeefb88a55ffb",
+        "dir": "ajax-adapter"
+      },
+      "download_bytes": 11259464472,
+      "install_bytes": 9680000000,
+      "status": "verified",
+      "gates": [
+        "ajax_quality_gate",
+        "mtp_generation_gate"
+      ],
+      "measured": [],
+      "notes": "Ajax 9B at 8 bits, plus its own MTP head: larger and slower than `ajax-9b-4bit`, and it holds the adapter more precisely. The publisher recommends Ajax only for its own app, Odysseus, whose tools it was trained on, and removed the model's refusals. The repository keeps a LoRA adapter the card calls always needed; this row merges it while installing, and a --repo pull does not. KL against mlx-lm running the same weights with the adapter live (573 rows, 2027-01-02): 0.0011 mean nats at 97.4% top-1, level with mlx-lm's own shape floor of 0.0011. mtp_generation_gate is lossless at blocks 2 and 4. Tool calls round-trip over HTTP. Text only: the repository's vision tower is not installed. No speed or memory row yet: the gates ran on battery with other work on the host."
+    },
+    {
       "alias": "qwen25-7b-4bit",
       "released": "2024-09-16",
       "upstream": "Qwen/Qwen2.5-7B-Instruct",

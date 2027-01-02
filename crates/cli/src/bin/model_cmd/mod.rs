@@ -1292,6 +1292,15 @@ fn resolve_reuse_trunk_from(
             plan.alias
         )));
     }
+    // The record does not say whether the trunk had the adapter merged, and a
+    // `--repo` pull of the same commit does not merge it.
+    if plan.adapter.is_some() {
+        return Err(Error::Usage(format!(
+            "--reuse-trunk-from cannot graft {}: its weights are merged with a LoRA adapter \
+             while they install, and an existing install may not have been",
+            plan.alias
+        )));
+    }
     let installed = store.installed();
     let record = installed.get(alias).ok_or_else(|| {
         Error::Failed(format!(

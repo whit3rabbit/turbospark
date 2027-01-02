@@ -25,10 +25,11 @@ pub const MTP_VERIFY_PROJECTIONS: [&str; 12] = [
 ];
 
 /// The resident dtype tags the runtime's `encode_gemm_any` has a batched arm
-/// for. Mirrors that function's literal arms: 1 raw BF16, 4 INT4 affine, 6
-/// Q8_0, 7 Q4_K, 8 Q6_K, 13 Q5_K, and 15/16 the 1-bit/2-bit affine pair.
+/// for. Mirrors that function's literal arms: 1 raw BF16, 4 INT4 affine, 5
+/// INT8 affine, 6 Q8_0, 7 Q4_K, 8 Q6_K, 13 Q5_K, and 15/16 the 1-bit/2-bit
+/// affine pair.
 /// Each is held bit-exact against its GEMV by the gpu crate's parity tests.
-pub const MTP_BATCHED_GEMM_DTYPES: [u8; 8] = [1, 4, 6, 7, 8, 13, 15, 16];
+pub const MTP_BATCHED_GEMM_DTYPES: [u8; 9] = [1, 4, 5, 6, 7, 8, 13, 15, 16];
 
 /// The GGUF block types in [`MTP_BATCHED_GEMM_DTYPES`]. A GGUF trunk mixes
 /// block types by tensor, so for these the gate scans every projection.

@@ -81,6 +81,8 @@ Dense models keep all layer weights in memory-mapped address space. Plan for the
 | `marlin9b-mtp` | Marlin 9B + MTP Head | MLX | INT4 (group 64) | ~5.2 GB | Qwen3.5 9B fine-tune for short reasoning; quantized during install from a 17.9 GB download | verified |
 | `marlin4b` | Marlin 4B | GGUF | Q4_K_M | ~2.9 GB | Smaller download, slower than `marlin4b-mtp` | verified |
 | `marlin9b` | Marlin 9B | GGUF | Q4_K_M | ~5.9 GB | Smaller download, slower than `marlin9b-mtp` | verified |
+| `ajax-9b-4bit` | Ajax 9B + MTP Head | MLX | 4/8-bit mix, most MLP at 4 | ~6.9 GB | Qwen3.5 9B agent fine-tune, refusals removed; its LoRA adapter is merged during install. The publisher recommends it only for the Odysseus app | verified |
+| `ajax-9b-8bit` | Ajax 9B + MTP Head | MLX | INT8 (group 64) | ~9.7 GB | The same model at 8 bits, larger and slower | verified |
 | `spark25` | Spark-X2.5 4B | GGUF | Q4_K_M | ~2.6 GB | Hybrid SWA, exact-erF GELU | runs |
 | `mistral7b` | Mistral 7B Instruct v0.3 | GGUF | Q4_K_M | ~4.4 GB | Standard Llama architecture | runs |
 | `tinyllama` | TinyLlama 1.1B Chat | GGUF | Q6_K | ~0.9 GB | Ultra-compact dense model | runs |

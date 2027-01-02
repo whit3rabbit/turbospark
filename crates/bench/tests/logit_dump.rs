@@ -149,6 +149,10 @@ fn resolve_target() -> Option<DumpTarget> {
         // order relative to RoPE, and the RMS epsilon. Each perturbs every
         // layer systematically, which is what makes them visible here.
         .or_else(|| plain("TURBOSPARK_ORNITH9B_INSTALL_DIR"))
+        // The only installs whose LoRA was merged into an already-quantized
+        // base, so the only ones where this also measures that merge.
+        .or_else(|| plain("TURBOSPARK_AJAX9B_4BIT_INSTALL_DIR"))
+        .or_else(|| plain("TURBOSPARK_AJAX9B_8BIT_INSTALL_DIR"))
         // The same family's MoE half, and a plain arm for the same reasons.
         // Its reference is MLX rather than llama.cpp (`kld_mlx_affine.py`,
         // `ornith-35b-4bit`), because this install is streamed from an MLX

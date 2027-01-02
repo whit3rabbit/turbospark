@@ -127,13 +127,32 @@ pub struct MtpSource {
     pub repo: String,
     /// A commit sha; see [`Source::revision`]'s note on floating pins.
     pub revision: String,
-    /// A standalone head GGUF in `repo` at `revision`, grafted onto the
-    /// trunk install after the walk (`repack::graft_qwen4exp_mtp_head_from`)
-    /// rather than merged into it as safetensors shards. GGUF rows only. With
-    /// a file, `repo` may be [`Source::repo`]: the head is a separate file
-    /// there, usually at a later revision than the trunk.
+    /// The head's own file in `repo` at `revision`. With a file, `repo` may
+    /// be [`Source::repo`]: the head is a separate file there, sometimes at a
+    /// later revision than the trunk.
+    ///
+    /// On a GGUF row, a head GGUF grafted onto the trunk install after the
+    /// walk (`repack::graft_qwen4exp_mtp_head_from`). On an MLX row, a
+    /// safetensors file the repository's shard index does not list, merged
+    /// into the walk like any other head shard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+}
+
+/// A LoRA adapter merged into [`Source`]'s weights while they install.
+///
+/// For a publisher that ships the weights and an adapter apart and calls the
+/// adapter required (`pewdsiepie/Ajax-9B-MLX-4bit`). The weights alone open
+/// and talk, so nothing but the row says that half of the model is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterSource {
+    /// `owner/name` on Hugging Face. May be [`Source::repo`].
+    pub repo: String,
+    /// A commit sha; see [`Source::revision`]'s note on floating pins.
+    pub revision: String,
+    /// The folder holding `adapter_config.json`, when it is not the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
 }
 
 /// Where the tokenizer sidecars live, and which ones exist there.
@@ -300,6 +319,10 @@ pub struct CatalogEntry {
     /// [`MtpSource`].
     #[serde(default)]
     pub mtp: Option<MtpSource>,
+    /// A LoRA adapter to merge into the weights. See [`AdapterSource`].
+    /// `download_bytes` includes it when it lives in the source repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<AdapterSource>,
     /// Inkling 2 rows only: the repository of the DFlash2 block drafter
     /// (`model.safetensors` and `config.json`), installed into `dflash2/`.
     /// `download_bytes` counts the source repository alone, so it excludes
@@ -486,17 +509,36 @@ impl CatalogEntry {
                 ));
             }
             if let Some(file) = &mtp.file {
-                if self.source.kind != SourceKind::Gguf || !file.ends_with(".gguf") {
+                let wanted = match self.source.kind {
+                    SourceKind::Gguf => ".gguf",
+                    _ => ".safetensors",
+                };
+                if !file.ends_with(wanted) {
                     return Err(format!(
-                        "{}: mtp.file {file:?} names a head GGUF, which only a gguf row \
-                         grafts",
-                        self.alias
+                        "{}: mtp.file {file:?} is not a {wanted} file, the head format \
+                         of a {} row",
+                        self.alias,
+                        self.source.kind.as_str()
                     ));
                 }
             } else if mtp.repo == self.source.repo {
                 return Err(format!(
                     "{}: mtp.repo is the same repository as source.repo; a checkpoint \
                      whose own conversion carries a head needs no separate mtp source",
+                    self.alias
+                ));
+            }
+        }
+        if let Some(adapter) = &self.adapter {
+            if adapter.repo.split('/').count() != 2 {
+                return Err(format!(
+                    "{}: adapter.repo {:?} is not owner/name",
+                    self.alias, adapter.repo
+                ));
+            }
+            if self.source.kind != SourceKind::Mlx || self.kind != EntryKind::Model {
+                return Err(format!(
+                    "{}: an adapter is merged into an mlx model row only",
                     self.alias
                 ));
             }
@@ -621,6 +663,7 @@ mod entry_kind_tests {
             released: None,
             upstream: None,
             mtp: None,
+            adapter: None,
             dflash2: None,
             featured_rank: None,
             vision_base_size: None,

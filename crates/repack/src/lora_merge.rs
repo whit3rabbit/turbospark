@@ -14,6 +14,10 @@
 //! patterns, trained bias, transposed weights, extra saved modules, an init
 //! that changed the base) is REFUSED by name: a silent partial merge reads as
 //! a fluent, wrong model.
+//!
+//! A base that is already quantized takes [`crate::lora_merge_quantized`]
+//! instead, and an adapter saved by mlx-lm or mlx-vlm is read by
+//! [`parse_any_adapter_config`] and [`LoraAdapter::load_any`].
 
 use std::collections::BTreeMap;
 
@@ -26,6 +30,28 @@ use crate::safetensors_header::SafetensorsHeader;
 const PEFT_PREFIX: &str = "base_model.model.";
 const A_SUFFIX: &str = ".lora_A.weight";
 const B_SUFFIX: &str = ".lora_B.weight";
+/// The MLX spelling: no prefix, factors transposed against PEFT's.
+const MLX_A_SUFFIX: &str = ".lora_a";
+const MLX_B_SUFFIX: &str = ".lora_b";
+
+/// Which tool saved an adapter, which decides its file name and layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdapterFormat {
+    /// `adapter_model.safetensors`, `A [r, in]`, `B [out, r]`.
+    Peft,
+    /// mlx-lm and mlx-vlm: `adapters.safetensors`, `a [in, r]`, `b [r, out]`.
+    Mlx,
+}
+
+impl AdapterFormat {
+    /// The safetensors file this format keeps its factors in.
+    pub fn weights_file(self) -> &'static str {
+        match self {
+            AdapterFormat::Peft => "adapter_model.safetensors",
+            AdapterFormat::Mlx => "adapters.safetensors",
+        }
+    }
+}
 
 /// The fields of `adapter_config.json` the merge depends on.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +140,55 @@ pub fn parse_adapter_config(text: &str) -> Result<AdapterConfig, String> {
         alpha,
         use_rslora: flag("use_rslora"),
     })
+}
+
+/// Parse an `adapter_config.json` of either format. MLX's names a
+/// `fine_tune_type`, which PEFT's never does.
+///
+/// MLX stores the multiplier itself (`scale`, not alpha), so the returned
+/// config carries `alpha = scale * rank` and [`AdapterConfig::scaling`] is
+/// the same expression for both.
+pub fn parse_any_adapter_config(json: &str) -> Result<(AdapterFormat, AdapterConfig), String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("adapter_config.json: {e}"))?;
+    let Some(kind) = v.get("fine_tune_type") else {
+        return parse_adapter_config(json).map(|c| (AdapterFormat::Peft, c));
+    };
+    if kind.as_str() != Some("lora") {
+        return Err(format!(
+            "adapter_config.json sets fine_tune_type {kind}, and only \"lora\" can be merged"
+        ));
+    }
+    let params = &v["lora_parameters"];
+    let rank = params
+        .get("rank")
+        .and_then(Value::as_u64)
+        .filter(|r| *r > 0)
+        .ok_or("adapter_config.json has no positive integer lora_parameters.rank")?
+        as usize;
+    let scale = params
+        .get("scale")
+        .and_then(Value::as_f64)
+        .ok_or("adapter_config.json has no lora_parameters.scale")? as f32;
+    Ok((
+        AdapterFormat::Mlx,
+        AdapterConfig {
+            base_model: None,
+            rank,
+            alpha: scale * rank as f32,
+            use_rslora: false,
+        },
+    ))
+}
+
+/// Row-major `[rows, cols]` to `[cols, rows]`.
+fn transpose(v: &[f32], rows: usize, cols: usize) -> Vec<f32> {
+    let mut out = vec![0f32; v.len()];
+    for (r, row) in v.chunks_exact(cols).enumerate() {
+        for (c, x) in row.iter().enumerate() {
+            out[c * rows + r] = *x;
+        }
+    }
+    out
 }
 
 /// One module's factors, `delta = scaling * (B @ A)`.
@@ -244,6 +319,94 @@ impl LoraAdapter {
         })
     }
 
+    /// [`Self::load`] for an adapter of either [`AdapterFormat`].
+    pub fn load_any(
+        format: AdapterFormat,
+        config: &AdapterConfig,
+        header: &SafetensorsHeader,
+        src: &dyn RangeSource,
+    ) -> Result<Self, String> {
+        match format {
+            AdapterFormat::Peft => Self::load(config, header, src),
+            AdapterFormat::Mlx => Self::load_mlx(config, header, src),
+        }
+    }
+
+    /// Load MLX factors (`<module>.lora_a [in, r]`, `<module>.lora_b [r, out]`),
+    /// transposed into the PEFT layout this type holds.
+    fn load_mlx(
+        config: &AdapterConfig,
+        header: &SafetensorsHeader,
+        src: &dyn RangeSource,
+    ) -> Result<Self, String> {
+        let read = |name: &str| -> Result<(Vec<f32>, usize, usize), String> {
+            let info = header
+                .tensors
+                .get(name)
+                .ok_or_else(|| format!("the adapter has no {name}"))?;
+            let [rows, cols] = info.shape[..] else {
+                return Err(format!("{name}: shape {:?} is not a matrix", info.shape));
+            };
+            let (s, e) = header
+                .absolute_range(name)
+                .ok_or_else(|| format!("{name}: bad range"))?;
+            let raw = src.read_range(s, e).map_err(|e| format!("{name}: {e:?}"))?;
+            let vals = decode(&info.dtype, &raw).map_err(|e| format!("{name}: {e}"))?;
+            if vals.len() as u64 != rows * cols {
+                return Err(format!("{name}: byte length does not match its shape"));
+            }
+            Ok((vals, rows as usize, cols as usize))
+        };
+        let mut modules = BTreeMap::new();
+        for name in header.tensors.keys() {
+            if let Some(stem) = name.strip_suffix(MLX_B_SUFFIX) {
+                if !header
+                    .tensors
+                    .contains_key(&format!("{stem}{MLX_A_SUFFIX}"))
+                {
+                    return Err(format!("{name} has no matching {MLX_A_SUFFIX}"));
+                }
+                continue;
+            }
+            let Some(stem) = name.strip_suffix(MLX_A_SUFFIX) else {
+                return Err(format!(
+                    "{name}: not a lora_a/lora_b factor (a DoRA magnitude or an extra module); \
+                     this merge refuses rather than drop it"
+                ));
+            };
+            let (a, inp, ra) = read(name)?;
+            let (b, rb, out) = read(&format!("{stem}{MLX_B_SUFFIX}"))?;
+            if ra != config.rank || rb != config.rank {
+                return Err(format!(
+                    "{stem}: factor ranks {ra} and {rb} differ from adapter_config rank {}",
+                    config.rank
+                ));
+            }
+            modules.insert(
+                format!("{stem}.weight"),
+                Module {
+                    out,
+                    inp,
+                    rank: config.rank,
+                    a: transpose(&a, inp, ra),
+                    b: transpose(&b, rb, out),
+                },
+            );
+        }
+        if modules.is_empty() {
+            return Err("the adapter carries no lora_a/lora_b tensors".to_string());
+        }
+        Ok(Self {
+            scaling: config.scaling(),
+            modules,
+        })
+    }
+
+    /// `(output rows, input columns)` of a targeted module.
+    pub(crate) fn shape_of(&self, name: &str) -> Option<(usize, usize)> {
+        self.modules.get(name).map(|m| (m.out, m.inp))
+    }
+
     /// Base tensor names this adapter merges into.
     pub fn targets(&self) -> impl Iterator<Item = &str> {
         self.modules.keys().map(String::as_str)
@@ -284,8 +447,14 @@ impl LoraAdapter {
 
     /// `base + scaling * (B @ A)` rounded to `dtype`.
     fn merge(&self, name: &str, dtype: &str, raw: &[u8]) -> Result<Vec<u8>, String> {
-        let m = &self.modules[name];
         let mut w = decode(dtype, raw)?;
+        self.add_delta(name, &mut w)?;
+        Ok(encode(dtype, &w))
+    }
+
+    /// Add `scaling * (B @ A)` to the row-major weight `w` of module `name`.
+    pub(crate) fn add_delta(&self, name: &str, w: &mut [f32]) -> Result<(), String> {
+        let m = &self.modules[name];
         if w.len() != m.out * m.inp {
             return Err(format!(
                 "{name}: {} elements, expected {}",
@@ -320,7 +489,7 @@ impl LoraAdapter {
                 });
             }
         });
-        Ok(encode(dtype, &w))
+        Ok(())
     }
 }
 
@@ -648,5 +817,70 @@ mod tests {
         )]);
         let e = LoraAdapter::load(&cfg, &h, &MemoryRangeSource::new(&file)).unwrap_err();
         assert!(e.contains("not a lora_A/lora_B"), "{e}");
+    }
+
+    /// The two formats describe one adapter two ways, so they load alike.
+    #[test]
+    fn an_mlx_adapter_loads_as_its_peft_twin() {
+        let (peft, _) = adapter();
+        let m = &peft.modules["model.layers.0.q_proj.weight"];
+        let (h, file) = blob(&[
+            (
+                "model.layers.0.q_proj.lora_a",
+                "F32",
+                vec![4, 2],
+                f32_bytes(&transpose(&m.a, 2, 4)),
+            ),
+            (
+                "model.layers.0.q_proj.lora_b",
+                "F32",
+                vec![2, 3],
+                f32_bytes(&transpose(&m.b, 3, 2)),
+            ),
+        ]);
+        let json = r#"{"fine_tune_type":"lora","num_layers":1,
+            "lora_parameters":{"rank":2,"scale":2.0,"dropout":0.0,"keys":[]}}"#;
+        let (format, cfg) = parse_any_adapter_config(json).unwrap();
+        assert_eq!(format.weights_file(), "adapters.safetensors");
+        let mlx = LoraAdapter::load_any(format, &cfg, &h, &MemoryRangeSource::new(&file)).unwrap();
+        assert_eq!(mlx.scaling, peft.scaling);
+        assert_eq!(mlx.modules, peft.modules);
+        // PEFT's file goes to the PEFT reader.
+        let (format, _) = parse_any_adapter_config(CFG).unwrap();
+        assert_eq!(format, AdapterFormat::Peft);
+    }
+
+    #[test]
+    fn mlx_adapters_this_merge_cannot_reproduce_are_refused() {
+        for (json, why) in [
+            (
+                r#"{"fine_tune_type":"dora","lora_parameters":{"rank":2,"scale":2.0}}"#,
+                "dora",
+            ),
+            (
+                r#"{"fine_tune_type":"lora","lora_parameters":{"scale":2.0}}"#,
+                "rank",
+            ),
+            (
+                r#"{"fine_tune_type":"lora","lora_parameters":{"rank":2}}"#,
+                "scale",
+            ),
+        ] {
+            let e = parse_any_adapter_config(json).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        let json = r#"{"fine_tune_type":"lora","lora_parameters":{"rank":2,"scale":2.0}}"#;
+        let (format, cfg) = parse_any_adapter_config(json).unwrap();
+        let load = |tensors: &[(&str, &str, Vec<u64>, Vec<u8>)]| {
+            let (h, file) = blob(tensors);
+            LoraAdapter::load_any(format, &cfg, &h, &MemoryRangeSource::new(&file)).unwrap_err()
+        };
+        let a = ("m.lora_a", "F32", vec![4, 2], f32_bytes(&[0.0; 8]));
+        let b = ("m.lora_b", "F32", vec![2, 3], f32_bytes(&[0.0; 6]));
+        assert!(load(std::slice::from_ref(&a)).contains("m.lora_b"));
+        assert!(load(std::slice::from_ref(&b)).contains("no matching"));
+        assert!(load(&[a.clone(), b, ("m.m", "F32", vec![1], f32_bytes(&[0.0]))]).contains("DoRA"));
+        let narrow = ("m.lora_b", "F32", vec![1, 3], f32_bytes(&[0.0; 3]));
+        assert!(load(&[a, narrow]).contains("ranks"));
     }
 }

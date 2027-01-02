@@ -97,6 +97,22 @@ CHECKPOINTS = {
         "revision": "c8e9187488f846965507bfc2b3957d59fd0d5a27",
         "install_var": "TURBOSPARK_QWEN2_DENSE_INSTALL_DIR",
     },
+    # These installs merge the repository's own LoRA, so the reference runs the
+    # same weights with that adapter LIVE. The merge rounds the delta and the
+    # reference does not, so the divergence includes that rounding by design
+    # (docs/LORA_MERGE.md).
+    "ajax-9b-4bit": {
+        "repo": "pewdsiepie/Ajax-9B-MLX-4bit",
+        "revision": "7658b6ee22dc472c60df5a4b22c12c61dd859425",
+        "install_var": "TURBOSPARK_AJAX9B_4BIT_INSTALL_DIR",
+        "adapter": "ajax-adapter",
+    },
+    "ajax-9b-8bit": {
+        "repo": "pewdsiepie/Ajax-9B-MLX-8bit",
+        "revision": "06f2756603e6eb3138f7938085baeefb88a55ffb",
+        "install_var": "TURBOSPARK_AJAX9B_8BIT_INSTALL_DIR",
+        "adapter": "ajax-adapter",
+    },
     # `qwen36` IS NOT HERE, AND THAT IS A DECISION RATHER THAN AN OMISSION.
     # `docs/BENCHMARKS.md` has recorded since Phase Q that Qwen 3.6 has no
     # cross-engine number because "`kld.py`'s reference is pinned to the
@@ -197,7 +213,21 @@ def mlx_logits(token_ids: list[int], cached: bool, spec) -> np.ndarray:
     from mlx_lm import load
     from mlx_lm.models.cache import make_prompt_cache
 
-    model, _ = load(str(snapshot_dir(spec)))
+    path = snapshot_dir(spec)
+    adapter = path / spec["adapter"] if "adapter" in spec else None
+    model, _ = load(str(path), adapter_path=adapter and str(adapter))
+    if adapter:
+        # mlx-lm loads adapter weights non-strictly, so names that match
+        # nothing leave the base model running and no error.
+        keys = mx.load(str(adapter / "adapters.safetensors"))
+        want = sum(k.endswith(".lora_a") for k in keys)
+        got = sum(
+            float(abs(m.lora_b).max()) > 0
+            for _, m in model.named_modules()
+            if hasattr(m, "lora_b")
+        )
+        if got != want:
+            sys.exit(f"{adapter}: {got} of {want} LoRA modules are live in mlx-lm")
     if not cached:
         out = model(mx.array([token_ids]))
         mx.eval(out)

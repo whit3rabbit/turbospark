@@ -130,6 +130,35 @@ These repositories hold safetensors and GGUFs side by side. A `--repo` pull
 takes a GGUF unless `--file model.safetensors` asks for the full-precision
 weights.
 
+### pewdsiepie Ajax 9B
+
+Ajax-9B is a Qwen3.5-9B agent fine-tune (Apache-2.0) and runs as the `qwen35`
+family, text only, with its own MTP head. Its publisher removed the model's
+refusals. Two rows:
+
+| Row | Format | Download | Install |
+| --- | --- | ---: | ---: |
+| `ajax-9b-4bit` | 8-bit, with 4-bit in most MLP matrices and some linear-attention outputs, + MTP head | 8.4 GB | 6.9 GB |
+| `ajax-9b-8bit` | INT8 group 64 + MTP head | 11.3 GB | 9.7 GB |
+
+`ajax` and `ajax:9b` pull the 4-bit row, which decodes faster. The 8-bit row
+(`ajax:9b-8bit`) holds the weights and the adapter more precisely.
+
+```sh
+turbospark-model pull ajax-9b-4bit
+turbospark-check --model ajax-9b-4bit --messages-file p.json --temperature 0
+```
+
+- **The publisher recommends it for one app only.** The card says Ajax was made
+  for Odysseus, trained for that app's tools, and is not recommended elsewhere.
+  Its benchmark scores were measured there. TurboSpark did not reproduce them.
+- **Pull it by alias, not by repository.** Both repositories keep a LoRA adapter
+  in `ajax-adapter/` that the card calls always needed. The catalog rows merge
+  it during the install ([how, and what it costs](LORA_MERGE.md#merging-into-an-already-quantized-base)).
+  A `--repo` pull leaves it out and the probe warns about that.
+- The repositories also hold a vision tower and a separate router model. These
+  rows install neither.
+
 ### Swift-1.5 Qwen3.8-Flash-Next GSQ-RCO (GGUF IQ2_XS)
 
 The verified, text-only GGUF is cataloged as `qwen4exp-swift-iq2-xs`. The

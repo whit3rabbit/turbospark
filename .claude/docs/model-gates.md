@@ -206,6 +206,15 @@ TURBOSPARK_ORNITH9B_INSTALL_DIR=~/models/ornith9b.gturbo \
   cargo test -p turbospark-bench --test ornith9b_memory_oracle --release -- --ignored --nocapture
 TURBOSPARK_ORNITH35B_INSTALL_DIR=~/models/ornith35b.gturbo \
   cargo test -p turbospark-bench --test ornith35b_quality_gate --release -- --ignored --nocapture
+# Ajax: one quality target for two rows. Set exactly ONE of AJAX9B_4BIT,
+# AJAX9B_8BIT per process. The KL runs the publisher's weights with their LoRA
+# adapter live, so it also measures the merge the install did.
+TURBOSPARK_AJAX9B_4BIT_INSTALL_DIR=~/.turbospark/models/text/ajax-9b-4bit.gturbo \
+  cargo test -p turbospark-bench --test ajax_quality_gate --release -- --ignored --nocapture
+TURBOSPARK_AJAX9B_4BIT_INSTALL_DIR=~/.turbospark/models/text/ajax-9b-4bit.gturbo \
+TURBOSPARK_LOGIT_DUMP_DIR=/tmp/kld/ajax-9b-4bit \
+  cargo test -p turbospark-bench --test logit_dump --release -- --ignored --nocapture
+uv run --python 3.12 --with mlx-lm --with numpy scripts/kld.py /tmp/kld/ajax-9b-4bit ajax-9b-4bit
 # Marlin: one target pair for four rows. Set exactly ONE of MARLIN4B, MARLIN9B,
 # MARLIN4B_MTP, MARLIN9B_MTP per process.
 TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturbo \

@@ -31,6 +31,10 @@ pub fn entry(entry: &CatalogEntry, is_user_row: bool, store: &Store) {
     }
     if let Some(mtp) = &entry.mtp {
         match &mtp.file {
+            // An MLX row's head file joins the walk like any other shard.
+            Some(file) if entry.source.kind != catalog::SourceKind::Gguf => {
+                println!("  mtp head    {} @ {}: {file}", mtp.repo, mtp.revision)
+            }
             // A head GGUF grafted after the walk, often from the trunk's
             // own repository at a later revision.
             Some(file) => println!(
@@ -42,6 +46,18 @@ pub fn entry(entry: &CatalogEntry, is_user_row: bool, store: &Store) {
                 mtp.repo, mtp.revision
             ),
         }
+    }
+    if let Some(adapter) = &entry.adapter {
+        println!(
+            "  adapter     {} @ {}{} (merged into the weights)",
+            adapter.repo,
+            adapter.revision,
+            adapter
+                .dir
+                .as_deref()
+                .map(|d| format!(": {d}/"))
+                .unwrap_or_default()
+        );
     }
     if let Some(draft) = &entry.dflash2 {
         println!("  dflash2     {} @ {}", draft.repo, draft.revision);

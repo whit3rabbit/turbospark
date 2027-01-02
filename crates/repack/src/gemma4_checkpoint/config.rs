@@ -380,16 +380,20 @@ pub fn qwen4_admits_affine_shape(name: &str, bits: u32, group: u32) -> bool {
 /// fine-tune) is 6-bit group 64 on every matrix, embedding and head included,
 /// because its publisher measured every 4-bit recipe shifting the agent to
 /// idle actions. A dense family has no routed experts or n-gram table, so the
-/// only extra shapes admitted are the ones [`reexpressed_affine_bits`]
-/// rewrites losslessly to INT4/INT8 group 64.
+/// extra shapes admitted are the ones [`reexpressed_affine_bits`] rewrites
+/// losslessly to INT4/INT8 group 64, and a group-32 embedding table
+/// (`pewdsiepie/Ajax-9B-MLX-4bit`), which [`affine_fits_q4_1`] holds exactly.
+/// A group-32 projection is still refused: this family's batched prefill has
+/// not been measured on Q4_1 matrices.
 pub fn parse_qwen_gdn_dense_quantization(json: &str) -> Result<Gemma4Quant, Gemma4Error> {
     parse_quantization_with(json, qwen_gdn_dense_admits_affine_shape, true)
 }
 
 /// `(name, bits, group)` shapes [`parse_qwen_gdn_dense_quantization`] admits
 /// beyond [`is_supported_affine_shape`].
-pub fn qwen_gdn_dense_admits_affine_shape(_name: &str, bits: u32, group: u32) -> bool {
+pub fn qwen_gdn_dense_admits_affine_shape(name: &str, bits: u32, group: u32) -> bool {
     reexpressed_affine_bits(bits, group).is_some()
+        || (name.ends_with("embed_tokens") && affine_fits_q4_1(bits, group))
 }
 
 /// The resident width a `(bits, group)` MLX affine tensor is rewritten to

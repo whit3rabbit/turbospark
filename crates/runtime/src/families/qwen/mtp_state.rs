@@ -175,7 +175,8 @@ impl MtpState {
     /// The dtype tags [`crate::real_forward_dispatch::encode_gemm_any`]
     /// accepts. LITERALS, mirroring that function's own arms for the reason
     /// its comment gives: a named constant in a match there becomes a
-    /// catch-all binding rather than a comparison. 4 is INT4-affine; 15 and
+    /// catch-all binding rather than a comparison. 4 is INT4-affine; 5 is
+    /// INT8-affine (`dequant_int8_gemm_parity.rs`); 15 and
     /// 16 are the 1-bit and 2-bit affine pair, whose batched kernels landed
     /// with ROADMAP P3.3 and are held bit-exact against their GEMVs by the
     /// gpu crate's parity tests. 6, 7, 8 and 13 are GGUF Q8_0, Q4_K, Q6_K and
@@ -184,7 +185,7 @@ impl MtpState {
     /// `ssm_alpha`/`ssm_beta` (`gemv_bf16_gemm_parity.rs`).
     /// The list itself is `model_io::mtp_verify`'s, so the GGUF probe
     /// predicts with the same set.
-    const BATCHED_GEMM_DTYPES: [u8; 8] = model_io::MTP_BATCHED_GEMM_DTYPES;
+    const BATCHED_GEMM_DTYPES: [u8; 9] = model_io::MTP_BATCHED_GEMM_DTYPES;
 
     /// The GGUF members of [`Self::BATCHED_GEMM_DTYPES`]. A GGUF trunk is the
     /// one kind of install that mixes block types by tensor (Q4_K_M puts
@@ -328,8 +329,8 @@ impl MtpState {
                  the resident index"
             )),
             Some(e) if !Self::BATCHED_GEMM_DTYPES.contains(&e.dtype) => Some(format!(
-                "the batched verify covers raw BF16 (1), INT4-affine (4), the 1-bit \
-                 (15) / 2-bit (16) affine pair and GGUF Q8_0 (6) / Q4_K (7) / Q6_K (8) \
+                "the batched verify covers raw BF16 (1), INT4-affine (4), INT8-affine (5), \
+                 the 1-bit (15) / 2-bit (16) affine pair and GGUF Q8_0 (6) / Q4_K (7) / Q6_K (8) \
                  / Q5_K (13), and this \
                  install's {probe} is dtype {}; the model decodes normally, only \
                  speculation is unavailable",
@@ -654,6 +655,21 @@ mod tests {
         let b = prefixed_layer_tensor(TRUNK_PREFIX, 0, "linear_attn.in_proj_b.weight");
         let index = index_at(&arch, 8, &[(&a, 1), (&b, 1)]);
         assert_eq!(MtpState::speculation_blocker(&index, &arch, true), None);
+    }
+
+    /// An INT8 trunk speculates, alone or mixed with INT4 matrices as in
+    /// Ajax-9B's 4-bit build; a dtype with no batched arm is still named.
+    #[test]
+    fn an_int8_trunk_with_a_head_can_speculate() {
+        let arch = turbospark_repack::tiny_qwen_gdn_dense_arch(256, 4);
+        let up = prefixed_layer_tensor(TRUNK_PREFIX, 1, "mlp.up_proj.weight");
+        for overrides in [&[][..], &[(up.as_str(), 4)][..]] {
+            let index = index_at(&arch, 5, overrides);
+            assert_eq!(MtpState::speculation_blocker(&index, &arch, true), None);
+        }
+        let reason = MtpState::speculation_blocker(&index_at(&arch, 24, &[]), &arch, true)
+            .expect("Q3_K has no batched kernel");
+        assert!(reason.contains("dtype 24"), "{reason}");
     }
 
     /// The scan is GGUF-only: an INT4 trunk with an odd non-probe matrix

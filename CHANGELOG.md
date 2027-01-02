@@ -14,6 +14,15 @@ when this file gets updated relative to the version bump and the tag.
 ## [Unreleased]
 
 ### Added
+- pewdsiepie's Ajax 9B, a Qwen3.5-9B agent model with its refusals removed, as
+  `ajax-9b-4bit` (tags `ajax`, `ajax:9b`) and `ajax-9b-8bit`. The install merges
+  the publisher's LoRA adapter into the weights and adds the MTP head for
+  speculative decoding. The 4-bit build is in the app's Featured list. Text only.
+  The publisher recommends the model only for the Odysseus app.
+- Qwen3.5 and Qwen3.8 installs with 8-bit weights and an MTP head now use
+  speculative decoding. Before, only other widths did.
+- `turbospark-model probe` and `pull --repo` warn when a repository ships a LoRA
+  adapter beside its weights, which a `--repo` pull does not apply.
 - Nemotron Labs Cascade 3 30B-A3B (`nemotron-cascade3`), NVIDIA's Mamba-2,
   attention and MoE hybrid, with thinking and tool calls. Its experts stream
   from disk, so it peaked at 2.3 GiB at 8,192 context on an M4 Max.
