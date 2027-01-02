@@ -56,6 +56,7 @@ Subdirectories
 - [families](./families/EGM.md)
 - [native_audio](./native_audio/EGM.md)
 - [router_hist](./router_hist/EGM.md)
+- [skycua](./skycua/EGM.md)
 - [vision](./vision/EGM.md)
 - [whisper](./whisper/EGM.md)
 

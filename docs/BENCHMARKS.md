@@ -2927,3 +2927,31 @@ TURBOSPARK_MARLIN4B_MTP_INSTALL_DIR=~/.turbospark/models/text/marlin4b-mtp.gturb
 - **Discarded readings.** A second pass ran beside other work (load average up to
   26) and read 10-25% slower. Its digests and perplexities still matched, and its
   timings were retaken.
+
+## SkyCUA-27B (`qwen35` with a computer-use policy), first readings
+
+`vanch007/SkyCUA-27B-mlx-4bit` @ `7e0e3f0d`, `skycua_gate` and upstream's client
+against `turbospark-server`. Apple M4 Max, AC, release, 16,384 context,
+2027-01-01, tree on `384c3feee` plus the SkyCUA change. **Readings, not frozen
+rows:** the host held 15 to 19 GB of swap for a virtual machine.
+
+| step | prompt | time |
+|---|---|---|
+| Fast, 1024 x 1024 screen, 16 steps | about 1,570 | 13.1 to 19.3 s, mean 15.9 s |
+| Fast, 1600 x 905 and 1600 x 851 screens, 12 steps | about 1,950 | 21.4 to 24.7 s |
+| Fast with typed text | 2,139 | 28.9 s |
+| Fast drag, 1024 x 1024 screen, 12 steps | not recorded | 13.4 to 15.5 s |
+| `native_no_think`, 1600 x 905 | 4,377 | 47.1 s |
+| `native_no_think` drag, 1024 x 1024 screen, 12 steps | not recorded | 28.1 to 42.1 s |
+| `skycua_dual` that escalated, 147 tokens written | 6,416 over both routes | 80.0 s |
+
+- **The 16 steps got slower as they went**, from about 13 s to 18 s. macOS logged no
+  thermal warning. The cause was not looked for.
+- **Footprint after each fast step: 2,578 to 2,590 MiB.** It is read between steps, so
+  it is not a peak. The server's own peak over its run was 2,728 MiB. Both
+  exclude the mapped weights (15 GB), as on every dense install. 1,024 MiB of
+  it is the 16,384-token cache.
+  A server left on automatic context opens a longer cache: the drag steps
+  peaked at 5,837 MiB, flat from the first step on.
+- The publisher reports 16.2 s a step for 1024 x 1024 and 18.91 GiB, on an M3
+  Max with 128 GB, another engine and its own set of targets.

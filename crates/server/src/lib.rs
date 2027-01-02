@@ -93,6 +93,7 @@ mod cancel;
 mod completions;
 #[cfg(target_os = "macos")]
 mod coreml_embedding_model;
+pub mod cua;
 mod embeddings;
 #[cfg(target_os = "macos")]
 mod encoder_model;
@@ -250,6 +251,8 @@ pub struct ServerState {
     pub(crate) text_metrics: Arc<metrics::TextMetrics>,
     /// The Lumine2 agent session, when `--lumine-window` enabled it.
     pub(crate) lumine: Option<Arc<lumine::LumineSession>>,
+    /// The model behind `/v1/cua/*`, when `--cua` enabled it.
+    pub(crate) cua: Option<Arc<cua::CuaService>>,
 }
 
 impl ServerState {
@@ -263,12 +266,19 @@ impl ServerState {
             audio: None,
             text_metrics: Arc::default(),
             lumine: None,
+            cua: None,
         }
     }
 
     /// Serves the Lumine2 agent API under `/lumine` ([`lumine`]).
     pub fn with_lumine(mut self, session: lumine::LumineSession) -> Self {
         self.lumine = Some(Arc::new(session));
+        self
+    }
+
+    /// Serves computer-use steps from `model` ([`cua`]).
+    pub fn with_cua(mut self, model: Arc<dyn cua::CuaModel>) -> Self {
+        self.cua = Some(Arc::new(cua::CuaService::new(model)));
         self
     }
 
@@ -373,6 +383,12 @@ pub fn build_router_with_options(state: impl Into<ServerState>, options: RouterO
     // Inside `protected`, so the key or loopback check covers them.
     let protected = if state.lumine.is_some() {
         protected.merge(lumine::router())
+    } else {
+        protected
+    };
+    // Only with `--cua`, and inside `protected` for the same reason.
+    let protected = if state.cua.is_some() {
+        protected.merge(cua::router())
     } else {
         protected
     };

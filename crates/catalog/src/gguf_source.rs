@@ -110,7 +110,7 @@ pub(crate) mod tests {
     }
 
     impl FixtureServer {
-        fn requests(&self) -> Vec<String> {
+        pub(crate) fn requests(&self) -> Vec<String> {
             self.requests.lock().expect("request log lock").clone()
         }
     }

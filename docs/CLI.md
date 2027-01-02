@@ -61,6 +61,7 @@ and `turbospark` translates a tag before calling them.
 | --- | --- | --- |
 | **Run** | `turbospark run <model> [prompt]` | Chat REPL without a prompt; with one, a single templated user turn (`--messages-file` on the engine's stdin). Piped stdin is the prompt. `--raw` encodes the prompt verbatim with no chat template. A catalog model that is not installed is pulled first (asks in a terminal, `--yes` skips). Every `turbospark-check` flag passes through |
 | | `turbospark humanize <model> <draft>` | Rewrite a draft with the humanizer model |
+| | `turbospark cua --model <m> --task <text> --image <file>` | The next step of a task on a screenshot, as JSON, from a computer-use model. It never carries the step out. See [`SKYCUA.md`](SKYCUA.md) |
 | **Models** | `turbospark pull <name>...` | Install text, vision, image or audio models, or `owner/repo[@rev]`. Every name is checked before anything downloads |
 | | `turbospark ls` (`list`) | Installed models: size, library, date. `--filter TEXT` |
 | | `turbospark search [text]` | The curated catalog, installed rows marked |
@@ -774,6 +775,7 @@ unimplemented and uses `GET /health` for liveness.
 | `--speculative-drafter` | `auto\|mtp\|dflash` | `auto` | same as `turbospark-check`'s |
 | `--kv-bits` | `off\|2\|3\|3.5\|4\|6` | `off` | same as `turbospark-check`'s, resolved once at open for every request the process serves |
 | `--guardrails` | `on\|off` | `on` | tool-call rescue, argument validation, one retry (see [`docs/FORGE_GUARDRAILS.md`](FORGE_GUARDRAILS.md)); a request carrying `tools` is BUFFERED rather than streamed while this is on, since a verdict needs the whole turn -- a request without tools streams exactly as it always did |
+| `--cua` | `on\|off` | `off` | serve a computer-use install's `/v1/cua/act` and `/v1/cua/info`; needs exactly one `--model`. See [`SKYCUA.md`](SKYCUA.md) |
 | `--prefix-reuse` | `on\|off` | `off` | reuse matching KV state from the preceding request; opt in only when every request belongs to one trusted client, because the process-wide cache is not partitioned by API key or client and prefix matches affect response timing |
 | `--reasoning` | `off\|low\|medium\|high\|xhigh` | `off` | default reasoning effort when a request omits `reasoning_effort` |
 | `--system` | text, repeatable | none | default system prompt for requests that carry no `system` or `developer` message of their own. Repeats join with a newline. THE CALLER WINS: a request that sends its own is left exactly as it arrived, so the two can never produce two system turns (which three of the five fallback renderers refuse outright). Applied at the one point every wire format funnels through, so it reaches `/v1/chat/completions`, `/v1/messages`, `/v1/responses` and `/api/chat` alike, and is counted by `/v1/messages/count_tokens`. `/v1/completions` renders no chat template and is unaffected |

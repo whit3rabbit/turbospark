@@ -33,6 +33,7 @@ use invocation::{exit_status, parse, stream_routing, ExitStatus, InvocationReque
 
 #[cfg(target_os = "macos")]
 mod chat;
+mod cua;
 #[cfg(target_os = "macos")]
 mod generate;
 
@@ -42,6 +43,10 @@ const HIDE_RESOLVED_REQUEST_ENV: &str = "TURBOSPARK_HIDE_RESOLVED_REQUEST";
 
 fn main() -> ExitCode {
     let tokens: Vec<String> = std::env::args().skip(1).collect();
+    // `turbospark cua`. A model flag always comes first otherwise.
+    if let Some((cua::VERB, rest)) = tokens.split_first().map(|(v, rest)| (v.as_str(), rest)) {
+        return cua::main(rest);
+    }
     let outcome = parse(&tokens);
 
     let routing = stream_routing(&outcome);

@@ -259,6 +259,57 @@ fn build_from_arch(
     Ok(arch)
 }
 
+/// `(config.json, model.safetensors)` of a tiny INT4 `qwen3_5` repository, for
+/// tests that stream one over HTTP. The heads are 64 wide because the config
+/// parser derives `attention_scale` from them and only a power of four gives
+/// one that survives the manifest (see [`tiny_qwen_gdn_dense_arch`]).
+pub fn synthetic_qwen_gdn_dense_checkpoint(vocab_size: i64, num_layers: i64) -> (String, Vec<u8>) {
+    let mut arch = tiny_qwen_gdn_dense_arch(vocab_size, num_layers);
+    arch.head_dim = 64;
+    arch.full_head_dim = 64;
+    let la = &arch.linear_attention;
+    let layer_types: Vec<&str> = arch
+        .full_attention_layer_mask
+        .iter()
+        .map(|&mask| match mask {
+            1 => "full_attention",
+            _ => "linear_attention",
+        })
+        .collect();
+    let config = serde_json::json!({
+        "model_type": "qwen3_5",
+        "architectures": ["Qwen3_5ForConditionalGeneration"],
+        "quantization": {"group_size": 64, "bits": 4, "quantize_vision": false},
+        "text_config": {
+            "model_type": "qwen3_5_text",
+            "hidden_size": arch.hidden_size,
+            "intermediate_size": arch.intermediate_size,
+            "num_attention_heads": arch.num_heads,
+            "num_key_value_heads": arch.num_kv_heads,
+            "head_dim": arch.head_dim,
+            "vocab_size": vocab_size,
+            "num_hidden_layers": num_layers,
+            "layer_types": layer_types,
+            "attn_output_gate": true,
+            "hidden_act": "silu",
+            "tie_word_embeddings": false,
+            "linear_num_key_heads": la.num_k_heads,
+            "linear_num_value_heads": la.num_v_heads,
+            "linear_key_head_dim": la.key_head_dim,
+            "linear_value_head_dim": la.value_head_dim,
+            "linear_conv_kernel_dim": la.conv_kernel_size,
+            "rope_parameters": {
+                "rope_type": "default",
+                "rope_theta": arch.rope_theta,
+                "partial_rotary_factor": arch.partial_rotary_factor,
+            },
+        },
+    })
+    .to_string();
+    let tensors = dense_checkpoint_tensors(&arch, 4, false, false, false);
+    (config, assemble_safetensors(&tensors))
+}
+
 /// The checkpoint tensors [`build_from_arch`] installs, MLX-packed at `bits`.
 /// Split out so the quantize-on-install test can derive an unquantized
 /// checkpoint from the same weights.

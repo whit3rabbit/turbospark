@@ -715,10 +715,13 @@ pub fn pull(
         human_bytes(installed.model.install_bytes),
         installed.model.path.display()
     );
-    println!(
-        "run it: turbospark-check --model {} --messages-file /tmp/p.json",
-        installed.model.alias
-    );
+    let alias = &installed.model.alias;
+    match plan.policy {
+        Some(_) => println!(
+            "run it: turbospark cua --model {alias} --task \"Open Settings\" --image screen.png"
+        ),
+        None => println!("run it: turbospark-check --model {alias} --messages-file /tmp/p.json"),
+    }
     Ok(())
 }
 

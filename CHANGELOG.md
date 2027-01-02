@@ -20,6 +20,13 @@ when this file gets updated relative to the version bump and the tag.
   `nemotron_h_moe` GGUFs install too, and the Q4_K_M one is
   `nemotron-cascade3-q4km`. Editing an earlier message rereads the whole
   prompt. See `docs/NEMOTRON_H_PHASE0.md`.
+- SkyCUA 27B (`skycua-27b`), a computer-use model: give it a task and a
+  screenshot and it answers with the next click, drag or text to type.
+  `turbospark cua` prints one step as JSON, and `turbospark-server --cua on`
+  serves the model's own HTTP interface. TurboSpark never carries a step out.
+  A step takes about 13 to 25 seconds on an M4 Max. Drags need
+  `--mode native_no_think`, which is slower. Not in the macOS app yet. See
+  `docs/SKYCUA.md`.
 - Muse Glimmer 1.5 OptiQ (`museglimmer-1.5-optiq`), a conversion that gives
   each matrix its own width from 3 to 8 bits, with image input. Installs made
   from it need this version or later. Text prompts read at about 160 tokens per

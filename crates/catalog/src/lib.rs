@@ -42,6 +42,7 @@ pub mod library;
 pub mod music;
 pub mod ocr;
 mod pinned_dir;
+mod policy;
 mod probe;
 mod quant;
 mod recommend;
@@ -64,7 +65,8 @@ pub use catalog::{Catalog, SCHEMA_VERSION};
 pub use check::{arch_hint, check_repo, ArchHint, CheckState, RepoCheck};
 pub use embedding::{EmbeddingCatalog, EmbeddingProfile};
 pub use entry::{
-    CatalogEntry, EntryKind, Measured, MtpSource, Sidecars, Source, SourceKind, Status,
+    CatalogEntry, EntryKind, Measured, MtpSource, PolicySource, Sidecars, Source, SourceKind,
+    Status,
 };
 pub use gguf_head_graft::{interrupted_graft_leftovers, restore_interrupted_graft};
 pub use hf::{hf_endpoint, set_hf_endpoint_override, Client, PopularRepo, RepoFile, RepoRef};
@@ -104,6 +106,7 @@ pub use music::{
 };
 pub use ocr::{OcrCatalog, OcrProfile};
 pub use pinned_dir::{PinnedAsset, PinnedDirReceipt};
+pub use policy::{PolicyPlan, PolicyRecord, POLICY_DIR, POLICY_FILES, POLICY_RECORD_FILE};
 pub use probe::{
     evaluate_config, evaluate_gguf, probe, ProbeReport, TypeShare, Verdict, KNOWN_SIDECARS,
 };

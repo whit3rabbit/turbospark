@@ -965,3 +965,28 @@ fn the_real_server_is_stopped_even_when_its_executable_is_gone() {
     }
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_computer_use_step_is_checked_before_a_model_opens() {
+    let cua = |args: &[&str]| {
+        let output = turbospark().arg("cua").args(args).output().unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    };
+    let (code, help) = cua(&["--help"]);
+    assert_eq!(code, Some(0));
+    assert!(help.contains("never carries the step out"), "{help}");
+    let step = ["--model", "/none", "--task", "go", "--image"];
+    let (code, text) = cua(&[&step[..], &["/none.png"]].concat());
+    assert_ne!(code, Some(0));
+    if cfg!(target_os = "macos") {
+        assert_eq!(code, Some(2));
+        assert!(text.contains("/none.png"), "{text}");
+        let (code, text) = cua(&[&step[..], &["/none.png", "--mode", "auto"]].concat());
+        assert_eq!(code, Some(2));
+        assert!(text.contains("--mode auto"), "{text}");
+    }
+}

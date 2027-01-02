@@ -83,6 +83,13 @@ pub(crate) use attn::{encode_full_attention_block, QkNormConvention};
 /// Re-exported for `real_forward_rollback`'s retaining rollback, whose
 /// replay half lives beside the verify encoders it mirrors.
 pub(crate) use batched_layers::{commit_linear_state_batched, replay_linear_state_batched};
+/// The stages `skycua/engine.rs` puts its LoRA and its bidirectional
+/// attention between.
+pub(crate) use batched_layers::{
+    encode_dense_ffn_act_batched, encode_full_attention_in_proj_batched,
+    encode_full_attention_o_proj_batched, encode_linear_core_batched,
+    encode_linear_in_proj_batched, encode_linear_out_proj_batched, full_attention_kv_slots,
+};
 pub(crate) use batched_scratch::BatchedScratch;
 pub(crate) use dflash::{dflash_chunked_prefill, DflashState};
 pub(crate) use dflash_state::dflash_auto_block;

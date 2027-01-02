@@ -72,6 +72,8 @@ mod resid_capture;
 mod router_hist;
 #[cfg(target_os = "macos")]
 mod session_pool;
+#[cfg(target_os = "macos")]
+pub mod skycua;
 pub mod spec_probe;
 #[cfg(target_os = "macos")]
 mod speculation_policy;

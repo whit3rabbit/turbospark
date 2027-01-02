@@ -107,6 +107,24 @@ pub struct Source {
     /// (`CatalogEntry::validate`).
     #[serde(default)]
     pub file: Option<String>,
+    /// The folder of `repo` the checkpoint sits in, when it is not at the
+    /// root. MLX rows only. The sidecars come from the same folder unless the
+    /// row names another sidecar repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
+}
+
+/// A policy overlay published beside the checkpoint in the same repository
+/// and at the same commit: LoRA weights and action heads the runtime applies
+/// on top of the trunk (SkyCUA). Installed unchanged into the install's
+/// `policy/` folder ([`crate::policy`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicySource {
+    /// Exactly [`crate::POLICY_FILES`], with paths from the repository root.
+    /// The SHA-256 is what is trusted: a re-uploaded or swapped policy is
+    /// refused rather than run.
+    pub files: Vec<crate::PinnedAsset>,
 }
 
 /// A separate repository supplying a multi-token-prediction head that
@@ -306,6 +324,11 @@ pub struct CatalogEntry {
     /// this as it does `mtp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dflash2: Option<MtpSource>,
+    /// A policy overlay to install beside the trunk. See [`PolicySource`].
+    /// `download_bytes` and `install_bytes` both count it, since it is in the
+    /// source repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<PolicySource>,
     /// Position in the app's Featured list, lowest first. `None` (the
     /// default, and every row written before this field) is not featured.
     /// A hand-picked starting point, not a ranking: fit for this Mac is
@@ -325,6 +348,22 @@ pub struct CatalogEntry {
 }
 
 impl CatalogEntry {
+    /// Where the weights are fetched from, subfolder included.
+    pub fn weights_ref(&self) -> crate::RepoRef {
+        crate::RepoRef::new(&self.source.repo, &self.source.revision)
+            .with_subfolder(self.source.subfolder.as_deref())
+    }
+
+    /// Where the sidecars are fetched from. They share the weights' subfolder
+    /// only when they share its repository.
+    pub fn sidecars_ref(&self) -> crate::RepoRef {
+        let folder = match &self.sidecars.repo {
+            None => self.source.subfolder.as_deref(),
+            Some(_) => None,
+        };
+        crate::RepoRef::new(self.sidecar_repo(), self.sidecar_revision()).with_subfolder(folder)
+    }
+
     /// The repository the sidecars come from, resolving the "same as the
     /// weights" default.
     pub fn sidecar_repo(&self) -> &str {
@@ -515,6 +554,30 @@ impl CatalogEntry {
                 ));
             }
         }
+        if let Some(folder) = &self.source.subfolder {
+            if self.source.kind != SourceKind::Mlx
+                || !crate::hub_validation::valid_relative_path(folder)
+            {
+                return Err(format!(
+                    "{}: source.subfolder {folder:?} must be a plain relative folder on an \
+                     mlx row",
+                    self.alias
+                ));
+            }
+        }
+        if let Some(policy) = &self.policy {
+            if self.kind != EntryKind::Model
+                || self.source.kind != SourceKind::Mlx
+                || self.family != model_io::ModelFamily::QwenGdnDense.as_str()
+            {
+                return Err(format!(
+                    "{}: only an mlx qwen35 model row installs a policy overlay",
+                    self.alias
+                ));
+            }
+            crate::policy::validate_pins(&policy.files)
+                .map_err(|e| format!("{}: {e}", self.alias))?;
+        }
         for m in &self.measured {
             m.validate(&self.alias)?;
         }
@@ -605,6 +668,7 @@ mod entry_kind_tests {
                 repo: "owner/name".to_string(),
                 revision: "main".to_string(),
                 file: None,
+                subfolder: None,
             },
             sidecars: Sidecars {
                 repo: None,
@@ -622,6 +686,7 @@ mod entry_kind_tests {
             upstream: None,
             mtp: None,
             dflash2: None,
+            policy: None,
             featured_rank: None,
             vision_base_size: None,
         }

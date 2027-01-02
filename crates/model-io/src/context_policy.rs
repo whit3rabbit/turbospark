@@ -876,7 +876,8 @@ pub(crate) fn resolve_max_context_by(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CommittedBytes {
     /// The mapped resident weight region: the writer's small core on a
-    /// streamed MoE install, the whole checkpoint on a dense one.
+    /// streamed MoE install, the whole checkpoint on a dense one, plus a
+    /// policy overlay's weights where the install has one.
     pub resident: u64,
     /// The routed-expert slot cache, or the table Inkling 2 copies when its
     /// experts are resident. Zero on a dense install, which has no layout to
@@ -927,6 +928,18 @@ impl CommittedBytes {
 /// The cap for the `manifest.json` read that names the family when sizing
 /// a wired cache; the same 4 MiB the manifest tests peek with.
 const MANIFEST_PEEK_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// The weight files an open keeps resident whatever it decodes: the trunk's
+/// `model_weights.bin`, and a policy overlay's `policy/model.safetensors`
+/// (SkyCUA's LoRA and action heads, 1.4 GB beside a 15 GB trunk). Zero for a
+/// file the install does not have.
+fn resident_file_bytes(model_dir: &Path) -> u64 {
+    ["model_weights.bin", "policy/model.safetensors"]
+        .iter()
+        .filter_map(|name| std::fs::metadata(model_dir.join(name)).ok())
+        .map(|found| found.len())
+        .fold(0, u64::saturating_add)
+}
 
 pub fn committed_breakdown(
     model_dir: &Path,
@@ -995,9 +1008,7 @@ pub fn committed_breakdown_with_wiring(
     let family = crate::peek_family(model_dir, MANIFEST_PEEK_MAX_BYTES).ok();
     let wired = residency == crate::ResolvedExpertResidency::Streamed
         && family.is_some_and(|family| wiring.wants_wired(family));
-    let resident = std::fs::metadata(model_dir.join("model_weights.bin"))
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let resident = resident_file_bytes(model_dir);
     // `(slot_cache, mapped_experts)` for a layout.
     let experts = |layout: crate::PackedExpertsLayout| {
         let bytes_per_slot: u64 = layout.layers.iter().map(|l| l.expert_stride).sum();
@@ -1087,9 +1098,7 @@ pub fn committed_breakdown_with_wiring(
 /// [`resolve_max_context`], so every case in this module's tests is still a
 /// pure computation with no directory on disk.
 pub fn committed_bytes(model_dir: &Path) -> u64 {
-    let resident = std::fs::metadata(model_dir.join("model_weights.bin"))
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let resident = resident_file_bytes(model_dir);
     let max_slots = foundation::runtime_config::ALLOWED_CACHE_SLOTS
         .iter()
         .copied()

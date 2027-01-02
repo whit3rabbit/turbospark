@@ -113,11 +113,17 @@ pub fn set_hf_endpoint_override(value: Option<String>) {
     }
 }
 
-/// A repository coordinate: `owner/name` at a revision.
+/// A repository coordinate: `owner/name` at a revision, and optionally one
+/// folder inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoRef {
     pub repo: String,
     pub revision: String,
+    /// The folder a checkpoint sits in when it is not at the repository root
+    /// (SkyCUA's `backbone/`). File names passed to [`Self::file_url`] and
+    /// returned by [`Client::file_list`] are relative to it. It never comes
+    /// from a user's `owner/name` text, only from a catalog row or a probe.
+    pub subfolder: Option<String>,
 }
 
 impl RepoRef {
@@ -126,6 +132,16 @@ impl RepoRef {
         Self {
             repo: repo.into(),
             revision: revision.into(),
+            subfolder: None,
+        }
+    }
+
+    /// The same repository and revision, scoped to `subfolder` (or to the
+    /// root for `None`).
+    pub fn with_subfolder(&self, subfolder: Option<&str>) -> Self {
+        Self {
+            subfolder: subfolder.map(str::to_string),
+            ..self.clone()
         }
     }
 
@@ -157,13 +173,20 @@ impl RepoRef {
 
     /// The `resolve` URL for one file in this repository.
     pub fn file_url(&self, path: &str) -> String {
-        format!(
-            "{}/{}/resolve/{}/{}",
-            hf_endpoint(),
-            self.repo,
-            self.revision,
-            path
-        )
+        let base = format!("{}/{}/resolve/{}", hf_endpoint(), self.repo, self.revision);
+        match &self.subfolder {
+            Some(folder) => format!("{base}/{folder}/{path}"),
+            None => format!("{base}/{path}"),
+        }
+    }
+
+    /// `name`, a path from the repository root, relative to this reference's
+    /// subfolder. `None` for a file outside it.
+    fn scoped<'a>(&self, name: &'a str) -> Option<&'a str> {
+        match &self.subfolder {
+            Some(folder) => name.strip_prefix(folder.as_str())?.strip_prefix('/'),
+            None => Some(name),
+        }
     }
 
     /// The API URL for this repository's metadata, including `siblings`.
@@ -189,7 +212,11 @@ impl RepoRef {
 
 impl std::fmt::Display for RepoRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}@{}", self.repo, self.revision)
+        write!(f, "{}@{}", self.repo, self.revision)?;
+        match &self.subfolder {
+            Some(folder) => write!(f, " ({folder}/)"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -660,7 +687,8 @@ impl Client {
         Ok(bytes)
     }
 
-    /// Every filename in the repository at this revision.
+    /// Every filename in the repository at this revision, or in the
+    /// reference's subfolder when it names one.
     ///
     /// This is the one call that makes probing a repository possible without
     /// knowing anything about it in advance: it says whether the weights are
@@ -681,7 +709,13 @@ impl Client {
     ) -> Result<ValidationReport<Vec<String>>, String> {
         let validator = HubMetadataValidator::default();
         let (body, id) = self.get_listing(repo, &repo.api_url(), &validator)?;
-        validate_file_list_payload(&body, &validator, &id, &repo.revision)
+        let mut report = validate_file_list_payload(&body, &validator, &id, &repo.revision)?;
+        report.valid = report
+            .valid
+            .iter()
+            .filter_map(|name| repo.scoped(name).map(str::to_string))
+            .collect();
+        Ok(report)
     }
 
     /// Every filename in the repository, with its length.
@@ -706,7 +740,19 @@ impl Client {
     ) -> Result<ValidationReport<Vec<RepoFile>>, String> {
         let validator = HubMetadataValidator::default();
         let (body, id) = self.get_listing(repo, &repo.api_url_with_sizes(), &validator)?;
-        validate_file_list_with_sizes_payload(&body, &validator, &id, &repo.revision)
+        let mut report =
+            validate_file_list_with_sizes_payload(&body, &validator, &id, &repo.revision)?;
+        report.valid = report
+            .valid
+            .iter()
+            .filter_map(|file| {
+                repo.scoped(&file.name).map(|name| RepoFile {
+                    name: name.to_string(),
+                    size: file.size,
+                })
+            })
+            .collect();
+        Ok(report)
     }
 
     /// `repo` at the commit its revision names now, for a download that reads
@@ -732,7 +778,10 @@ impl Client {
             .map_err(|e| format!("{repo}: {e}"))?;
         // Keeps the id as asked for: a renamed repository redirects file
         // requests too, and a commit of another repository is not found.
-        Ok(RepoRef::new(&repo.repo, answer.valid.revision))
+        Ok(RepoRef {
+            revision: answer.valid.revision,
+            ..repo.clone()
+        })
     }
 
     /// One listing, and the repository id its payload must name.

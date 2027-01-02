@@ -63,6 +63,20 @@ mlx-vlm because mlx-vlm is the reference for the trunk being fed. The
 divergence is pinned by
 `a_placeholder_with_no_vision_start_is_treated_as_text`.
 
+## SkyCUA
+
+<https://github.com/Accio-org/SkyCUA>, commit
+`41490cd327296e3fdfae4b166487cea679f2cfa6`, licensed under the Apache License,
+Version 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>).
+
+| here | upstream | what changed |
+|---|---|---|
+| `crates/runtime/src/skycua/assets/system.txt` | `src/skycua/agent_venus_assets/system.txt` | unmodified. Upstream carries it from inclusionAI's Agent-Venus |
+| `crates/runtime/src/skycua/assets/tools.jsonl` | the tool list built by `src/skycua/native_protocol.py` | written out as one JSON object per line |
+| `crates/runtime/src/skycua/` | `src/skycua/` | the policy's forward pass, prompt compiler, tool-call protocol and routing, rewritten in Rust and Metal |
+| `crates/server/src/cua.rs` | `src/skycua/serving/` | the JSON form of the HTTP interface |
+| `crates/runtime/tests/skycua/` | the same modules, run on a tiny random model | recorded outputs, and a cut-down copy of the Qwen3.8 tokenizer and chat template (Apache-2.0) |
+
 ## Bundled fonts
 
 Four font families ship inside the macOS app's resource bundle, under
