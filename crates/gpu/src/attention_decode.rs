@@ -1533,6 +1533,7 @@ impl GqaRowsScratch {
                     GQA_ROWS_TILE,
                     1,
                 ],
+                false,
             )?;
             if u64::from(simdgroups * 32) > limit {
                 foundation::engaged!("rows_attention_fallback");
@@ -1600,6 +1601,7 @@ fn gqa_rows_partial(
     context: &mut MetalContext,
     (scale, ring_capacity, num_chunks): (f32, u32, u32),
     shape: [u32; 6],
+    uniform: bool,
 ) -> Result<(metal::ComputePipelineState, u64), GpuError> {
     let constants = attention_function_constants(scale, ring_capacity, num_chunks, false);
     let mut key = attention_constants_key(scale, ring_capacity, num_chunks, false).to_vec();
@@ -1610,6 +1612,14 @@ fn gqa_rows_partial(
             index,
         );
         key.extend_from_slice(&value.to_le_bytes());
+    }
+    if uniform {
+        constants.set_constant_value_at_index(
+            (&uniform as *const bool).cast(),
+            MTLDataType::Bool,
+            79,
+        );
+        key.push(1);
     }
     let pipeline = context.pipeline(
         SOURCE,
@@ -1676,6 +1686,57 @@ pub fn encode_attention_decode_gqa_rows(
     )
 }
 
+/// [`encode_attention_decode_gqa_rows`] for a bidirectional prefix: every one
+/// of the `live_rows` query rows attends over the same `[0, span)`, whatever
+/// its own position, so the K/V rows of the whole span must already be
+/// written. Linear K/V only.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_attention_decode_gqa_rows_uniform(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    q: (&metal::Buffer, u64),
+    k_buffer: &metal::Buffer,
+    v_buffer: &metal::Buffer,
+    scratch: &GqaRowsScratch,
+    out: (&metal::Buffer, u64),
+    head_dim: u32,
+    num_q_heads: u32,
+    num_kv_heads: u32,
+    span: u32,
+    live_rows: u32,
+    scale: f32,
+) -> Result<(), GpuError> {
+    assert!(live_rows >= 1 && live_rows <= scratch.max_rows);
+    if span == 0 {
+        return Err(invalid_batch_input("a uniform attention span is empty"));
+    }
+    encode_gqa_rows(
+        context,
+        pass,
+        q,
+        k_buffer,
+        v_buffer,
+        scratch,
+        out,
+        (head_dim, num_q_heads, num_kv_heads),
+        RowSpan::Uniform(span),
+        live_rows,
+        0,
+        0,
+        scale,
+        gqa_rows_launch(live_rows, num_kv_heads, scratch),
+    )
+}
+
+/// The K/V range of a multi-row dispatch's rows.
+#[derive(Clone, Copy)]
+enum RowSpan {
+    /// Row `r` ends just past its own position, `first + r`.
+    Causal(u32),
+    /// Every row ends at the same position.
+    Uniform(u32),
+}
+
 /// [`encode_attention_decode_gqa_rows`] with an explicit launch, for the
 /// probe's sweep. A threadgroup holds `rows_per_group` rows and
 /// `rows_per_group * group / heads_per_simdgroup` simdgroups (at most 16).
@@ -1703,6 +1764,47 @@ pub fn encode_attention_decode_gqa_rows_with(
     unroll: u32,
     tile: u32,
 ) -> Result<(), GpuError> {
+    encode_gqa_rows(
+        context,
+        pass,
+        q,
+        k_buffer,
+        v_buffer,
+        scratch,
+        out,
+        (head_dim, num_q_heads, num_kv_heads),
+        RowSpan::Causal(first_query_position),
+        live_rows,
+        kv_start,
+        ring_capacity,
+        scale,
+        (
+            rows_per_group,
+            heads_per_simdgroup,
+            num_chunks,
+            unroll,
+            tile,
+        ),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_gqa_rows(
+    context: &mut MetalContext,
+    pass: &PassEncoder,
+    q: (&metal::Buffer, u64),
+    k_buffer: &metal::Buffer,
+    v_buffer: &metal::Buffer,
+    scratch: &GqaRowsScratch,
+    out: (&metal::Buffer, u64),
+    (head_dim, num_q_heads, num_kv_heads): (u32, u32, u32),
+    span: RowSpan,
+    live_rows: u32,
+    kv_start: u32,
+    ring_capacity: u32,
+    scale: f32,
+    (rows_per_group, heads_per_simdgroup, num_chunks, unroll, tile): (u32, u32, u32, u32, u32),
+) -> Result<(), GpuError> {
     assert!(attention_decode_gqa_supported(
         head_dim,
         num_q_heads,
@@ -1725,13 +1827,19 @@ pub fn encode_attention_decode_gqa_rows_with(
         scratch.num_q_heads == num_q_heads && scratch.head_dim == head_dim,
         "rows scratch was sized for another head shape"
     );
-    assert!(kv_start <= first_query_position);
-    // The last row's exclusive end, and the union every chunk splits.
-    // A wrapped end would size the K/V check below from a tiny count while
-    // the rows still read near `first_query_position`.
-    let last_end = first_query_position
-        .checked_add(live_rows)
-        .ok_or_else(|| invalid_batch_input("query position range overflows u32"))?;
+    // Row 0's exclusive end, then the last row's, which is the union every
+    // chunk splits. A wrapped end would size the K/V check below from a tiny
+    // count while the rows still read near the first position.
+    let (first_end, last_end) = match span {
+        RowSpan::Causal(first) => {
+            assert!(kv_start <= first);
+            let last_end = first
+                .checked_add(live_rows)
+                .ok_or_else(|| invalid_batch_input("query position range overflows u32"))?;
+            (first + 1, last_end)
+        }
+        RowSpan::Uniform(end) => (end, end),
+    };
     assert!(
         ring_capacity == 0 || last_end - kv_start <= ring_capacity,
         "attention window larger than ring capacity: rows would alias"
@@ -1749,7 +1857,6 @@ pub fn encode_attention_decode_gqa_rows_with(
     assert!(out.0.length() >= out.1 + q_bytes, "output buffer too small");
 
     let chunk_len = (last_end - kv_start).div_ceil(num_chunks);
-    let first_end = first_query_position + 1;
 
     let base_key = attention_constants_key(scale, ring_capacity, num_chunks, false);
     let (partial_pipeline, limit) = gqa_rows_partial(
@@ -1763,6 +1870,7 @@ pub fn encode_attention_decode_gqa_rows_with(
             tile,
             heads_per_simdgroup,
         ],
+        matches!(span, RowSpan::Uniform(_)),
     )?;
     // The compiler may cap a pipeline below the kernel's declared 1024
     // threads when it needs more registers; dispatching past the cap is

@@ -236,10 +236,11 @@ pub use attention_decode::{
     attention_decode, attention_decode_gqa_one_row_supported, attention_decode_gqa_split,
     attention_decode_gqa_supported, encode_attention_decode, encode_attention_decode_batch,
     encode_attention_decode_gqa, encode_attention_decode_gqa_rows,
-    encode_attention_decode_gqa_rows_with, encode_attention_decode_tree, AttentionScratch,
-    BatchAttentionInputContract, BatchAttentionKvFormat, BatchAttentionKvLayout,
-    BatchAttentionScratch, DecodeAttentionKernel, GqaRowsScratch, ATTENTION_TREE_MAX_DEPTH,
-    GQA_ROWS_SCRATCH_CHUNKS, MAX_DECODE_ATTENTION_HEAD_DIM, MAX_GQA_GROUP,
+    encode_attention_decode_gqa_rows_uniform, encode_attention_decode_gqa_rows_with,
+    encode_attention_decode_tree, AttentionScratch, BatchAttentionInputContract,
+    BatchAttentionKvFormat, BatchAttentionKvLayout, BatchAttentionScratch, DecodeAttentionKernel,
+    GqaRowsScratch, ATTENTION_TREE_MAX_DEPTH, GQA_ROWS_SCRATCH_CHUNKS,
+    MAX_DECODE_ATTENTION_HEAD_DIM, MAX_GQA_GROUP,
 };
 #[cfg(target_os = "macos")]
 pub use attention_indexed::{
@@ -685,9 +686,13 @@ pub use mistral5::{
     DSA_MAX_HEADS, WIDE_MAX_STREAMS,
 };
 #[cfg(target_os = "macos")]
+mod lora;
+#[cfg(target_os = "macos")]
 mod music3;
 #[cfg(target_os = "macos")]
 pub use dense_bf16_steel::{encode_attention_f32, encode_dense_bf16_steel, DenseTile, HeadsShape};
+#[cfg(target_os = "macos")]
+pub use lora::{encode_lora_delta, LoraFactors, LoraScratch};
 #[cfg(target_os = "macos")]
 pub use music3::{
     Music3Buffer, Music3DType, Music3Device, Music3Encoding, Music3Sequence, Music3Slot,

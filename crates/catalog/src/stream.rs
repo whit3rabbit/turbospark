@@ -52,6 +52,12 @@ pub(crate) fn immutable_download_cache(dir: &Path, repo: &RepoRef) -> Option<Pat
         .then(|| dir.join(DOWNLOAD_CACHE_DIR))
 }
 
+/// The range cache for files fetched into `dir` from `repo`, or `None` when
+/// the revision floats or the user turned the cache off.
+pub(crate) fn range_cache(dir: &Path, repo: &RepoRef) -> Option<PathBuf> {
+    download_cache_for_install(dir, repo, download_cache_disabled())
+}
+
 fn download_cache_for_install(dir: &Path, repo: &RepoRef, disabled: bool) -> Option<PathBuf> {
     if disabled {
         None

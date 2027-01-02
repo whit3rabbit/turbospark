@@ -18,8 +18,8 @@
 use half::f16;
 use turbospark_gpu::{
     autorelease_pool, encode_attention_decode, encode_attention_decode_gqa_rows,
-    encode_attention_decode_gqa_rows_with, read_half_buffer, AttentionScratch,
-    DecodeAttentionKernel, GqaRowsScratch, MetalContext,
+    encode_attention_decode_gqa_rows_uniform, encode_attention_decode_gqa_rows_with,
+    read_half_buffer, AttentionScratch, DecodeAttentionKernel, GqaRowsScratch, MetalContext,
 };
 
 #[derive(Clone, Copy)]
@@ -390,4 +390,119 @@ fn a_wrapping_last_row_end_is_refused() {
         1.0,
     );
     assert!(result.is_err(), "a u32-wrapping row end must be refused");
+}
+
+/// A bidirectional prefix: every row attends over the whole span, before and
+/// after its own position. Held to the one-row kernel called with that span,
+/// and required to differ from the causal result, which a pipeline key that
+/// forgot the mode would silently return.
+#[test]
+fn a_uniform_span_matches_the_one_row_kernel_over_the_same_span() {
+    let mut context = MetalContext::new().expect("Metal device");
+    for (head_dim, num_q_heads, num_kv_heads, span, rows) in [
+        (256usize, 24usize, 4usize, 1000usize, 64usize),
+        (256, 24, 4, 1000, 17),
+        (256, 6, 2, 7, 5),
+        (128, 8, 2, 130, 1),
+    ] {
+        let case = Case {
+            head_dim,
+            num_q_heads,
+            num_kv_heads,
+            first: span - rows,
+            rows,
+            kv_start: 0,
+            ring: 0,
+        };
+        let fx = fixture(&case);
+        let scale = 1.0 / (head_dim as f32).sqrt();
+        let (hd, nq, nkv) = (head_dim as u32, num_q_heads as u32, num_kv_heads as u32);
+        let q_width = num_q_heads * head_dim;
+        let (q, k, v) = (
+            context.new_buffer_with_data(&bytes(&fx.q)),
+            context.new_buffer_with_data(&bytes(&fx.k)),
+            context.new_buffer_with_data(&bytes(&fx.v)),
+        );
+        let filled = vec![f16::from_f32(SENTINEL); (rows + SPARE_ROWS) * q_width];
+        let got = context.new_buffer_with_data(&bytes(&filled));
+        let want = context.new_buffer_with_data(&bytes(&filled));
+        let causal = context.new_buffer_with_data(&bytes(&filled));
+        let rows_scratch = GqaRowsScratch::new(&context, rows as u32, nq, hd, 2);
+        let row_scratch = AttentionScratch::new(&context, nq, hd)
+            .with_decode_kernel(DecodeAttentionKernel::GqaShared);
+        autorelease_pool(|| {
+            let pass = context.begin_pass();
+            encode_attention_decode_gqa_rows_uniform(
+                &mut context,
+                &pass,
+                (&q, 0),
+                &k,
+                &v,
+                &rows_scratch,
+                (&got, 0),
+                hd,
+                nq,
+                nkv,
+                span as u32,
+                rows as u32,
+                scale,
+            )
+            .expect("encode uniform rows");
+            // From position 0, where a causal row sees the least of the span.
+            encode_attention_decode_gqa_rows(
+                &mut context,
+                &pass,
+                (&q, 0),
+                &k,
+                &v,
+                &rows_scratch,
+                (&causal, 0),
+                hd,
+                nq,
+                nkv,
+                0,
+                rows as u32,
+                0,
+                0,
+                scale,
+            )
+            .expect("encode causal rows");
+            for r in 0..rows {
+                let off = (r * q_width * 2) as u64;
+                encode_attention_decode(
+                    &mut context,
+                    &pass,
+                    (&q, off),
+                    &k,
+                    &v,
+                    &row_scratch,
+                    (&want, off),
+                    hd,
+                    nq,
+                    nkv,
+                    span as u32,
+                    0,
+                    0,
+                    scale,
+                    None,
+                )
+                .expect("encode per row");
+            }
+            pass.commit_and_wait();
+        });
+        let got = read_half_buffer(&got, (rows + SPARE_ROWS) * q_width);
+        let want = read_half_buffer(&want, (rows + SPARE_ROWS) * q_width);
+        let causal = read_half_buffer(&causal, (rows + SPARE_ROWS) * q_width);
+        let gap = |a: &[f16], b: &[f16]| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a.to_f64() - b.to_f64()).abs())
+                .fold(0.0, f64::max)
+        };
+        assert!(gap(&got, &want) < TOL, "span {span}, {rows} rows");
+        assert!(
+            gap(&got, &causal) > 10.0 * TOL,
+            "span {span}, {rows} rows: the causal kernel ran"
+        );
+    }
 }

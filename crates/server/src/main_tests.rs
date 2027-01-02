@@ -1030,3 +1030,19 @@ fn an_embedding_model_gets_a_queue_bounded_by_max_queued() {
     assert_eq!(model.encode(&["t7 t12"]).unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn computer_use_needs_the_one_model_it_serves() {
+    let on = parse(&["--model", "a", "--cua", "on"]).unwrap().unwrap();
+    assert!(on.cua);
+    let off = parse(&["--model", "a"]).unwrap().unwrap();
+    assert!(!off.cua);
+    for bad in [
+        &["--model", "a", "--cua", "yes"][..],
+        &["--model", "a", "--model", "b", "--cua", "on"],
+        &["--model", "a", "--pool-size", "2", "--cua", "on"],
+        &["--model", "a", "--embedding-model", "b", "--cua", "on"],
+    ] {
+        assert!(parse(bad).unwrap_err().contains("--cua"), "{bad:?}");
+    }
+}

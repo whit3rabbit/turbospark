@@ -502,6 +502,12 @@ void attention_decode_gqa_partial(
 constant uint FC_ATTN_ROWS_TILE [[function_constant(75)]];
 // Q heads per simdgroup, a divisor of the group.
 constant uint FC_ATTN_ROWS_HEADS [[function_constant(76)]];
+// Every row attends over the same [kv_start, first_end): a bidirectional
+// prefix (SkyCUA) instead of a causal one. Undefined means causal, and those
+// pipelines are the ones every other caller always had.
+constant bool FC_ATTN_ROWS_UNIFORM [[function_constant(79)]];
+constant bool attn_rows_uniform =
+    is_function_constant_defined(FC_ATTN_ROWS_UNIFORM) && FC_ATTN_ROWS_UNIFORM;
 
 constant constexpr uint kRowsMaxTile = 16;
 // One head per simdgroup leaves room for more rows per threadgroup than the
@@ -551,10 +557,11 @@ void attention_decode_gqa_rows_partial(
     const bool row_live = row < live_rows;
     // The grid holds ceil(live_rows / RG) row groups, so row_base is live.
     const uint last_row = min(row_base + RG, live_rows) - 1;
-    const uint row_end  = first_end + row;
+    const uint row_end  = attn_rows_uniform ? first_end : first_end + row;
     const uint p_start  = kv_start + chunk * chunk_len;
     // The group's last row reaches furthest, so it bounds what is staged.
-    const uint p_end    = min(p_start + chunk_len, first_end + last_row);
+    const uint p_end    = min(p_start + chunk_len,
+                              attn_rows_uniform ? first_end : first_end + last_row);
     const uint e0       = simd_lane_id * PER;
 
     float q[kGqaMaxGroup][kGqaMaxPerLane];

@@ -165,6 +165,9 @@ enum Cmd {
     /// Page images to text with Core ML, macOS 15+ (turbospark ocr --help)
     #[command(disable_help_flag = true)]
     Ocr(Passthrough),
+    /// The next step of a task on a screenshot, as JSON (turbospark cua --help)
+    #[command(disable_help_flag = true)]
+    Cua(Passthrough),
     /// Rewrite a draft so it reads like a person wrote it
     #[command(disable_help_flag = true)]
     Humanize(Passthrough),
@@ -341,6 +344,7 @@ fn root_help() -> String {
                 ("clone", "speech in a cloned voice (needs --consent)"),
                 ("enhance", "clean speech, or --task separate vocals"),
                 ("ocr PAGE...", "page images to text"),
+                ("cua", "a screenshot and a task to the next action"),
                 ("humanize MODEL DRAFT", "rewrite a draft to read as human"),
             ],
         ),
@@ -714,6 +718,11 @@ fn main() -> ExitCode {
         Cmd::Clone(p) => peer("turbospark-clone", &models::rewrite_model_flags(&p.args)),
         Cmd::Enhance(p) => peer("turbospark-enhance", &models::rewrite_model_flags(&p.args)),
         Cmd::Ocr(p) => peer("turbospark-ocr", &models::rewrite_model_flags(&p.args)),
+        Cmd::Cua(p) => {
+            let mut args = vec!["cua".to_string()];
+            args.extend(models::rewrite_model_flags(&p.args));
+            peer("turbospark-check", &args)
+        }
         Cmd::Humanize(p) => handle_humanize(&p.args),
         Cmd::Steer(p) => peer("turbospark-steer", &models::rewrite_model_flags(&p.args)),
         Cmd::Acp(p) => peer(

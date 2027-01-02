@@ -50,7 +50,7 @@ fn every_row_still_names_files_that_exist_at_the_size_it_records() {
     let mut findings = Vec::new();
 
     for entry in catalog.entries() {
-        let weights = RepoRef::new(&entry.source.repo, &entry.source.revision);
+        let weights = entry.weights_ref();
         eprintln!("\n=== {} ({weights})", entry.alias);
 
         let files = match client.file_list(&weights) {
@@ -146,6 +146,21 @@ fn every_row_still_names_files_that_exist_at_the_size_it_records() {
                 }
             }
         };
+        // A policy overlay sits outside the weights' folder and is pinned by
+        // content, so each file's size must match exactly.
+        let mut published = published;
+        for file in entry.policy.iter().flat_map(|policy| &policy.files) {
+            let url = weights.with_subfolder(None).file_url(&file.path);
+            let size = client.content_length(&url).ok().flatten();
+            published += size.unwrap_or(0);
+            if size != Some(file.size) {
+                findings.push(format!(
+                    "{}: {} is {size:?} bytes, pinned at {}",
+                    entry.alias, file.path, file.size
+                ));
+            }
+        }
+
         // **A VISION-TOWER ROW'S `download_bytes` IS NOT COMPARABLE TO THE
         // WHOLE-REPO SHARD SUM ABOVE.** A tower row's weights repository is
         // the FULL trunk-plus-tower checkpoint (`mlx-community/Qwen3.8-27B-4bit`
@@ -188,7 +203,7 @@ fn every_row_still_names_files_that_exist_at_the_size_it_records() {
         }
 
         // The sidecars, in the repository the row names for them.
-        let sidecars = RepoRef::new(entry.sidecar_repo(), entry.sidecar_revision());
+        let sidecars = entry.sidecars_ref();
         match client.file_list(&sidecars) {
             Ok(have) => {
                 let missing: Vec<&String> = entry

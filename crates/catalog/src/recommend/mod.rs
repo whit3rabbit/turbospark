@@ -410,8 +410,8 @@ where
 /// stop being re-derived, since a GGUF row's sidecars come from a DIFFERENT
 /// repository and inheriting the weights' revision for them 404s.
 pub fn probe_entry(client: &crate::Client, entry: &CatalogEntry) -> Result<ProbeReport, String> {
-    let repo = crate::RepoRef::new(&entry.source.repo, &entry.source.revision);
-    let sidecars = crate::RepoRef::new(entry.sidecar_repo(), entry.sidecar_revision());
+    let repo = entry.weights_ref();
+    let sidecars = entry.sidecars_ref();
     crate::probe::probe_as(
         client,
         &repo,

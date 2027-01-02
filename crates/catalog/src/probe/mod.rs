@@ -89,6 +89,11 @@ pub fn probe_as(
     kind: Option<crate::SourceKind>,
 ) -> Result<ProbeReport, String> {
     let files = client.file_list(repo)?;
+    if want_file.is_none() {
+        if let Some(report) = crate::policy::probe_skycua(client, repo, &files, sidecar_repo)? {
+            return Ok(report);
+        }
+    }
     let (want_file, safetensors_only) = select_format(&files, want_file, kind);
     // A projector or draft head beside the model is not a candidate, but one
     // named outright is still read, and refused by its own header.

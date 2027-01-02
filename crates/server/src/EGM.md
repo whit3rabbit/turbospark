@@ -14,6 +14,7 @@ Library and binary for the OpenAI-, Anthropic- and Ollama-compatible generation 
 - Providers: [images.rs:ImageProvider], [audio_real.rs] (real audio provider), [vision.rs] (vision input handling).
 - Networking: [auth.rs:ApiKey], [bind.rs:BindMode], [host_check.rs:is_loopback_host], [cancel.rs:new_cancel].
 - Endpoints: [completions.rs:completions], [messages.rs:messages], [embeddings.rs:embeddings], [ollama.rs:chat], [images.rs:generations].
+- Opt-in routes, outside [lib.rs:SERVER_ROUTE_PATHS]: computer use [cua.rs:CUA_ROUTE_PATHS] with `--cua on`, one step at a time (409 while busy), behind the same key check.
 - Subdirectories: [audio](./audio/EGM.md), [guardrails](./guardrails/EGM.md), [handler](./handler/EGM.md), [responses](./responses/EGM.md); `guardrails.rs` is the parent module of the guardrails directory.
 
 ## Invariants

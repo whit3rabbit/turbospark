@@ -261,4 +261,8 @@ TURBOSPARK_INKLING2_INSTALL_DIR=<inkling2-mini install> \
   cargo test -p turbospark-bench --test inkling2_memory_oracle --release -- --ignored --nocapture
 TURBOSPARK_INKLING2_INSTALL_DIR=<inkling2-mini install> \
   cargo test -p turbospark-bench --test inkling2_quality_gate --release -- --ignored --nocapture
+# `skycua-27b`: 16 drawn buttons on the fast route, footprint from step to
+# step, and the reasoning route unchanged by fast steps. About 20 GB.
+TURBOSPARK_SKYCUA_INSTALL_DIR=~/.turbospark/models/text/skycua-27b.gturbo \
+  cargo test -p turbospark-bench --test skycua_gate --release -- --ignored --nocapture
 ```

@@ -28,7 +28,8 @@ pub use dense::{
     build_synthetic_qwen_gdn_dense_install_with_mtp,
     build_synthetic_qwen_gdn_dense_install_with_mtp_streamed,
     build_synthetic_qwen_gdn_dense_install_with_vision,
-    build_synthetic_qwen_gdn_dense_install_with_vision_streamed, tiny_qwen_gdn_dense_arch,
+    build_synthetic_qwen_gdn_dense_install_with_vision_streamed,
+    synthetic_qwen_gdn_dense_checkpoint, tiny_qwen_gdn_dense_arch,
 };
 pub use drama3::{
     build_synthetic_fish_drama3_install, synthetic_fish_drama3_checkpoint,

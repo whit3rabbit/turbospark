@@ -67,6 +67,7 @@ Dense models keep all layer weights in memory-mapped address space. Plan for the
 | `qwen38-27b` | Qwen3.8 27B Dense | MLX | INT4 (group 64) | ~15 GB | Hybrid DeltaNet + Attention, Steel GEMM prefill | verified |
 | `qwen38-27b-mtp` | Qwen3.8 27B + MTP Head | MLX | INT4 (group 64) | ~15.4 GB | Native MTP speculative decoding (21-28 tok/s) | verified |
 | `qwen38-27b-vision` | Qwen3.8 27B with Vision | MLX | INT4 + BF16 tower | ~16 GB | Combined text + vision tower | verified |
+| `skycua-27b` | SkyCUA 27B computer use | MLX | INT4 + BF16 tower + FP32 policy | ~17.5 GB | One screen action per screenshot, through `turbospark cua` | runs |
 | `bonsai27b` | Bonsai 27B (1-bit) | MLX | Affine 1-bit (group 128) | ~3.9 GB | 1-bit quantization of Qwen3.8 line | runs |
 | `ternary27b` | Ternary-Bonsai 27B (2-bit) | MLX | Affine 2-bit (group 128) | ~8 GB | 2-bit quantization | verified |
 | `bonsai2` | Ternary-Bonsai 2 27B | MLX | 2-bit Hadamard-folded | ~8 GB | Hadamard transform preserves outliers | verified |

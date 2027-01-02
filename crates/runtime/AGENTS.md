@@ -9,6 +9,7 @@ policy.
 - [Load guard](../../docs/LOAD_GUARD.md)
 - [Family checklist](../../docs/NEW_MODEL.md)
 - [Flint family](../../docs/FLINT.md)
+- [SkyCUA computer use](../../docs/SKYCUA.md) for `skycua/`
 - [Speech to text](../../docs/SPEECH_TO_TEXT.md)
 - [Core ML models](../../docs/COREML.md), and
   [EmbeddingGemma 2 word CTC](../../docs/EMBEDDINGGEMMA2_WORD_CTC.md) for

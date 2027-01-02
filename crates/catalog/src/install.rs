@@ -31,6 +31,7 @@ use crate::entry::{CatalogEntry, EntryKind, SourceKind};
 use crate::hf::{Client, RepoRef};
 use crate::hub::{HubGgufVariant, VariantInstallability};
 use crate::library::LocationEnv;
+use crate::policy::PolicyPlan;
 use crate::probe::{probe_as, ProbeReport, Verdict};
 use crate::quant::{group_variants, ShardSetStatus};
 use crate::store::{directory_bytes, InstalledModel, ModelModality, Store, StoreError};
@@ -97,6 +98,9 @@ pub struct InstallPlan {
     /// the trunk install rather than merged into the walk
     /// ([`crate::entry::MtpSource::file`]). `None` whenever `mtp` is.
     pub mtp_file: Option<String>,
+    /// A policy overlay to install into `policy/` beside the trunk. See
+    /// [`crate::entry::PolicySource`].
+    pub policy: Option<PolicyPlan>,
     /// An EXISTING install to reuse the trunk's resident bytes from, rather
     /// than re-streaming them over the network, when `mtp` is set. `None` by
     /// default from both constructors below; the caller (`turbospark-model
@@ -138,10 +142,10 @@ impl InstallPlan {
     pub fn from_entry(entry: &CatalogEntry) -> Self {
         Self {
             alias: entry.alias.clone(),
-            weights: RepoRef::new(&entry.source.repo, &entry.source.revision),
+            weights: entry.weights_ref(),
             file: entry.source.file.clone(),
             kind: entry.source.kind,
-            sidecars: RepoRef::new(entry.sidecar_repo(), entry.sidecar_revision()),
+            sidecars: entry.sidecars_ref(),
             sidecar_files: entry.sidecars.files.clone(),
             include_vision: entry.include_vision,
             vision_from_bytes: false,
@@ -152,6 +156,10 @@ impl InstallPlan {
                 .as_ref()
                 .map(|m| RepoRef::new(&m.repo, &m.revision)),
             mtp_file: entry.mtp.as_ref().and_then(|m| m.file.clone()),
+            policy: entry.policy.as_ref().map(|policy| PolicyPlan {
+                repo: entry.weights_ref().with_subfolder(None),
+                files: policy.files.clone(),
+            }),
             reuse_trunk_from: None,
             adapter: None,
             vision_only: entry.kind == EntryKind::VisionTower,
@@ -171,6 +179,9 @@ impl InstallPlan {
         // gets the adapter instead.
         let sidecars = match &report.adapter {
             Some(adapter) if sidecars == report.repo => adapter.clone(),
+            // The probe found the checkpoint in a subfolder of the repository
+            // the caller named, so its sidecars are in there too.
+            _ if sidecars == report.repo.with_subfolder(None) => report.repo.clone(),
             _ => sidecars,
         };
         Self {
@@ -194,6 +205,7 @@ impl InstallPlan {
             // second repository nobody named.
             mtp: None,
             mtp_file: None,
+            policy: crate::policy::plan_for_probe(&report.repo),
             vision_only: false,
             vision_file: None,
             vision_base_size: None,
@@ -220,6 +232,7 @@ impl InstallPlan {
             status: "unlisted".to_string(),
             mtp: None,
             mtp_file: None,
+            policy: None,
             reuse_trunk_from: None,
             adapter: None,
             vision_only: true,
@@ -493,6 +506,23 @@ fn install_with_selected_files(
     }
     verify_tokenizer(dir, &mut progress)?;
 
+    // The policy overlay goes before the trunk for the sidecars' reason (a
+    // missing or unknown one fails in seconds) and for one more: the trunk
+    // walk writes the manifest last, and the manifest is what marks an
+    // install finished. Fetched afterwards, an interrupted overlay would
+    // leave an install that looks complete and runs as the plain trunk.
+    match &plan.policy {
+        Some(policy) => crate::policy::fetch(
+            policy,
+            dir,
+            client,
+            &mut progress,
+            byte_progress.as_ref(),
+            cancel,
+        )?,
+        None => crate::policy::remove_stale(dir)?,
+    }
+
     // Step 2: the weights.
     let arch = match plan.kind {
         SourceKind::Gguf => crate::stream::stream_gguf(
@@ -520,6 +550,16 @@ fn install_with_selected_files(
     // one of the two block-type gates, so an install whose types have no
     // kernels is caught here rather than at the first dispatch.
     verify_install(dir, &arch, &mut progress)?;
+    if plan.policy.is_some() {
+        if arch.family != model_io::ModelFamily::QwenGdnDense {
+            return Err(format!(
+                "{}: a policy overlay applies to a qwen35 trunk, and this one is {}",
+                plan.weights,
+                arch.family.as_str()
+            ));
+        }
+        crate::policy::verify(dir)?;
+    }
     clear_download_cache(dir, &plan.weights, &mut progress);
 
     let model = InstalledModel {
@@ -1265,6 +1305,7 @@ mod vision_gate_tests {
                 repo: "owner/vision-tower".to_string(),
                 revision: "0".repeat(40),
                 file: None,
+                subfolder: None,
             },
             sidecars: Sidecars {
                 repo: None,
@@ -1282,6 +1323,7 @@ mod vision_gate_tests {
             upstream: None,
             mtp: None,
             dflash2: None,
+            policy: None,
             featured_rank: None,
             vision_base_size: None,
         }

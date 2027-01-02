@@ -1399,6 +1399,55 @@
       "notes": "A THIRD entry for this same repo and revision, deliberately kept separate from qwen38-27b: that row backs qwen38_memory_oracle and qwen38_quality_gate's frozen numbers, and adding ~0.9 GiB of vision tower to it would force a re-freeze for a component neither gate exercises. Streamed WITH vision_tower.* included (crates/repack/tests/qwen38_checkpoint_network.rs's vision-carrying test), where the plain row's install excludes it. The decode_tok_s_min reading is the FIRST of four rounds, a cold-GPU forward pass (AGENTS.md Gotcha 20), not the largest page -- the repeated large-page round later in the same run reads faster (15.997) than either smaller page. See docs/VISION.md."
     },
     {
+      "alias": "skycua-27b",
+      "released": "2026-12-31",
+      "upstream": "Accio-Lab/SkyCUA-27B",
+      "name": "SkyCUA 27B computer use (MLX INT4, group 64) with vision tower and policy",
+      "family": "qwen35",
+      "source": {
+        "kind": "mlx",
+        "repo": "vanch007/SkyCUA-27B-mlx-4bit",
+        "revision": "7e0e3f0d5a3f04c00110d00f93b8c99ce92cfc24",
+        "file": null,
+        "subfolder": "backbone"
+      },
+      "sidecars": {
+        "repo": null,
+        "revision": null,
+        "files": [
+          "tokenizer.json",
+          "tokenizer_config.json",
+          "chat_template.jinja",
+          "generation_config.json",
+          "preprocessor_config.json",
+          "vocab.json",
+          "merges.txt"
+        ]
+      },
+      "include_vision": true,
+      "policy": {
+        "files": [
+          {
+            "path": "policy/config.json",
+            "size": 29153,
+            "sha256": "74ef41676ba5f0f8fb93e10f02af10a1dfef2d706154ad2f719725558d124767"
+          },
+          {
+            "path": "policy/model.safetensors",
+            "size": 1403335188,
+            "sha256": "91da7b6bc2256f658dbbe401a0e23a2b02bc5a66292cf597c9cc928dfaf205d4"
+          }
+        ]
+      },
+      "download_bytes": 17457922490,
+      "install_bytes": 18000000000,
+      "status": "runs",
+      "gates": [
+        "skycua_gate"
+      ],
+      "notes": "Computer-use model: one GUI action per screenshot. A Qwen3.8-27B trunk (backbone/, the same architecture and quantization as qwen38-27b-vision) plus a 1.4 GB policy overlay (policy/: LoRA, latent slots and action heads) installed unchanged into the install's policy/ folder and held to its pinned SHA-256. download_bytes counts both. The policy config and weights are byte-identical to the ones Accio-Lab/SkyCUA-27B publishes. skycua_gate: 16 of 16 drawn buttons clicked on an M4 Max, at about 16 s a step. Its fast route ended 8 of 12 drags back at their start, and the reasoning route (native_no_think) got all 12 right. Nothing is frozen for its speed or memory. See docs/SKYCUA.md. Opened as a chat model it is the plain trunk."
+    },
+    {
       "alias": "qwen38-vision-tower",
       "kind": "vision-tower",
       "name": "Qwen3.8 27B vision tower (BF16, sidecar)",

@@ -89,6 +89,9 @@ pub struct RealChatModel {
     /// real backends someday and each serializes on its own gate, not on a
     /// process-global one.
     queue: std::sync::Arc<crate::queue::GenerationQueue>,
+    /// The computer-use policy, when `--cua` opened one. Locked after the
+    /// runner, by the one step that is running.
+    cua: Option<Mutex<runtime::skycua::CuaPolicy>>,
 }
 
 impl RealChatModel {
@@ -646,6 +649,7 @@ impl RealChatModel {
             tokenizer.set_string_content_as_parts();
         }
         Ok(Self {
+            cua: None,
             tokenizer,
             runner: Mutex::new(runner),
             context,
@@ -920,6 +924,53 @@ impl RealChatModel {
     /// echoing the argument would describe nothing.
     pub fn context_plan(&self) -> &runtime::ContextPlan {
         &self.context
+    }
+}
+
+impl RealChatModel {
+    /// Opens the install's SkyCUA policy beside the chat model.
+    pub fn enable_cua(&mut self, model_dir: &Path) -> Result<(), String> {
+        let runner = self.runner.get_mut().map_err(|e| e.to_string())?;
+        let policy = runtime::skycua::CuaPolicy::open(runner, &self.tokenizer, model_dir);
+        self.cua = Some(Mutex::new(policy.map_err(|e| e.to_string())?));
+        Ok(())
+    }
+}
+
+impl crate::cua::CuaModel for RealChatModel {
+    fn cua_info(&self) -> serde_json::Value {
+        runtime::skycua::info()
+    }
+
+    fn act(
+        &self,
+        request: serde_json::Value,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<serde_json::Value, crate::cua::CuaError> {
+        use crate::cua::CuaError;
+        use runtime::skycua::types;
+        let wire = |e| match e {
+            types::CuaError::Invalid(why) => CuaError::Invalid(why),
+            types::CuaError::Cancelled => CuaError::Cancelled,
+            types::CuaError::Engine(why) => CuaError::Engine(why),
+        };
+        let policy = self.cua.as_ref().ok_or_else(|| {
+            CuaError::Invalid("this model was opened without its policy".to_string())
+        })?;
+        let request = types::ActRequest::from_json(request).map_err(wire)?;
+        let mut runner = self.locked_runner();
+        // A panic leaves nothing in the policy that the next step reads.
+        let mut policy = policy.lock().unwrap_or_else(|e| e.into_inner());
+        let result = policy
+            .act(
+                &mut runner,
+                &self.tokenizer,
+                self.context.resolved,
+                &request,
+                cancel,
+            )
+            .map_err(wire)?;
+        serde_json::to_value(result).map_err(|e| CuaError::Engine(e.to_string()))
     }
 }
 

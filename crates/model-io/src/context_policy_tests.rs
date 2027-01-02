@@ -916,6 +916,30 @@ fn committed_breakdown_resolves_the_slot_policy_actually_requested() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A policy overlay is kept resident beside the trunk, so both totals the
+/// load guard reads must include it, and an install without one is unchanged.
+#[test]
+fn a_policy_overlay_is_counted_as_resident() {
+    let dir =
+        std::env::temp_dir().join(format!("turbospark-policy-resident-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("policy")).unwrap();
+    std::fs::write(dir.join("model_weights.bin"), vec![0u8; 3000]).unwrap();
+    let totals = || {
+        let auto = crate::ExpertCacheSlots::Auto;
+        (
+            crate::committed_breakdown(&dir, 36 * GIB, auto).resident,
+            crate::committed_bytes(&dir),
+        )
+    };
+    let plain = totals();
+    std::fs::write(dir.join("policy/model.safetensors"), vec![0u8; 500]).unwrap();
+    let with_policy = totals();
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(plain.0, 3000);
+    assert_eq!(with_policy, (plain.0 + 500, plain.1 + 500));
+}
+
 /// Qwen4-35B-A3B's attention shape: 40 layers, every 4th full (10 QSA
 /// layers), 2 KV heads of 256, one shared 128-wide indexer key head at
 /// ratio 4 and a 512-block budget.

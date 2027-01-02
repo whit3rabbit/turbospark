@@ -36,6 +36,14 @@ fn open_real_model(
     args: &ModelArgs,
     model_arg: &str,
 ) -> Result<Arc<dyn turbospark_server::ChatModel>, String> {
+    Ok(open_generation_model(args, model_arg)?)
+}
+
+#[cfg(target_os = "macos")]
+fn open_generation_model(
+    args: &ModelArgs,
+    model_arg: &str,
+) -> Result<Arc<turbospark_server::RealChatModel>, String> {
     // `--model` takes a path OR a `turbospark-model` alias, resolved the same
     // way `turbospark-check` resolves it, so one install serves both binaries
     // under one name. An existing directory always wins over an alias: a bare
@@ -55,7 +63,7 @@ fn open_real_model(
     // OS about Low Power Mode.
     let profile = runtime::resolve_profile(args.power_profile);
     let rate = runtime::rate_control_for(profile, args.max_tokens_per_sec);
-    let model = turbospark_server::RealChatModel::open(
+    let mut model = turbospark_server::RealChatModel::open(
         &dir,
         args.max_context,
         args.expert_cache_slots,
@@ -191,6 +199,10 @@ fn open_real_model(
         eprintln!("  mcp config: {} (accepted, not honoured)", mcp.display());
     }
     apply_max_queued(args, &model);
+    if args.cua {
+        model.enable_cua(&dir)?;
+        eprintln!("  computer use: on (POST /v1/cua/act returns actions, never carries them out)");
+    }
     Ok(Arc::new(model))
 }
 
@@ -237,6 +249,22 @@ fn open_real_encoder_model(
     apply_max_queued(args, model.as_ref());
     eprintln!("embedding model open ({})", model.model_id());
     Ok(model)
+}
+
+type Registry = Arc<dyn turbospark_server::registry::ModelRegistry>;
+
+/// The chat registry, and the model that serves computer-use steps under
+/// `--cua on`: the same open one.
+#[cfg(target_os = "macos")]
+fn open_registry_and_cua(
+    parsed: &ModelArgs,
+) -> Result<(Registry, Option<Arc<dyn turbospark_server::cua::CuaModel>>), String> {
+    if !parsed.cua {
+        return Ok((open_models_registry(parsed)?, None));
+    }
+    let model = open_generation_model(parsed, &parsed.models[0])?;
+    let registry = turbospark_server::registry::SingleModel::new(model.clone());
+    Ok((Arc::new(registry), Some(model)))
 }
 
 #[cfg(target_os = "macos")]
@@ -443,7 +471,7 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
 
-    let (registry, port, bind, api_key, audio, lumine_window) = match parse_model_args(&args) {
+    let (registry, port, bind, api_key, audio, lumine_window, cua) = match parse_model_args(&args) {
         Err(e) => {
             eprintln!("{e}");
             return std::process::ExitCode::from(2);
@@ -483,8 +511,8 @@ async fn main() -> std::process::ExitCode {
                     eprintln!("{e}");
                     return std::process::ExitCode::from(2);
                 }
-                let reg = match open_models_registry(&parsed) {
-                    Ok(reg) => reg,
+                let (reg, cua) = match open_registry_and_cua(&parsed) {
+                    Ok(opened) => opened,
                     Err(e) => {
                         eprintln!("{e}");
                         return std::process::ExitCode::from(2);
@@ -497,7 +525,8 @@ async fn main() -> std::process::ExitCode {
                         return std::process::ExitCode::from(2);
                     }
                 };
-                (reg, parsed.port, host, api_key, audio, parsed.lumine_window)
+                let lumine = parsed.lumine_window;
+                (reg, parsed.port, host, api_key, audio, lumine, cua)
             }
             #[cfg(not(target_os = "macos"))]
             {
@@ -517,6 +546,7 @@ async fn main() -> std::process::ExitCode {
                         as Arc<dyn turbospark_server::registry::ModelRegistry>,
                     port,
                     "127.0.0.1".to_string(),
+                    None,
                     None,
                     None,
                     None,
@@ -542,6 +572,9 @@ async fn main() -> std::process::ExitCode {
                 return std::process::ExitCode::from(2);
             }
         }
+    }
+    if let Some(model) = cua {
+        state = state.with_cua(model);
     }
     let router = turbospark_server::build_router_with_options(
         state,
